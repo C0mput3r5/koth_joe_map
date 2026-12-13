@@ -1,0 +1,12 @@
+﻿# TF2 Map Workspace Rules (`koth_joe_map`)
+- **NEVER read raw `.vmf`, `.bsp`, `.prt`, or `.nav` files in full** using standard file-read tools; they are large or binary and will exceed context limits.
+- **Folder layout:**
+  - `src/` — Active `.vmf` source files (`koth_playtest_v2.vmf`).
+  - `build/` — Compiled `.bsp`, `.prt`, and `.nav` files.
+  - `backup/` — Hammer `.vmx` backups (do not modify or delete).
+  - `scripts/` — Python parsing, auditing, and diffing scripts.
+  - `reports/` — Markdown audit reports and findings.
+- **Inspect everything programmatically via Python in `scripts/`:**
+  - Parse `src/*.vmf` using a KeyValues brace parser to inspect brushes, entities, textures, and coordinates.
+  - Parse `build/*.prt` (ASCII `PRT1` format) to audit visleaf counts, portal density, and `func_detail` optimization opportunities.
+- **Hammer grid alignment:** Keep all generated or modified brush coordinates snapped to `16` units unless explicitly requested otherwise.

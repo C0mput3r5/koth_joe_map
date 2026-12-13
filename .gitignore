@@ -1,0 +1,16 @@
+﻿# Compiled binaries & build artifacts (use GitHub Releases or compile_v3.ps1)
+build/*.bsp
+build/*.prt
+build/*.log
+build/*.zip
+build/*.vmf
+
+# Hammer autosaves & leak files
+backup/
+*.vmx
+*.lin
+*.err
+
+# Python cache
+__pycache__/
+*.pyc
