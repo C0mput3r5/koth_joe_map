@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Compiles src/koth_playtest_v3.vmf into build/koth_playtest_v3.bsp using
+    Compiles src/koth_playtest_v4.vmf into build/koth_playtest_v4.bsp using
     Steam's local TF2 vbsp.exe, vvis.exe, and vrad.exe, audits the compile log
     for leaks / microbrush / zero area child patch issues, and optionally copies
     the .bsp to TF2's tf/maps directory.
@@ -11,7 +11,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VmfPath = "src\koth_playtest_v3.vmf",
+    [string]$VmfPath = "src\koth_playtest_v4.vmf",
     [string]$BuildDir = "build",
     [string]$Tf2Dir = "",
     [switch]$Fast,

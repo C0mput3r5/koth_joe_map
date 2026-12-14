@@ -64,6 +64,37 @@ def bbox_intersects(a_min: Vec3, a_max: Vec3, b_min: Vec3, b_max: Vec3, eps: flo
     )
 
 
+def player_intersects_convex_solid(pmin: Vec3, pmax: Vec3, obs: gc.ConvexSolid, eps: float = 0.5) -> bool:
+    """Separating-axis check between player AABB and a convex solid's inward-normal half-spaces (n . x >= d)."""
+    if not bbox_intersects(pmin, pmax, obs.bbox_min, obs.bbox_max, eps=eps):
+        return False
+    for n, d in obs.planes:
+        # obs.planes uses inward-pointing normals (solid interior is n . x >= d).
+        # If the AABB corner maximizing n . v is still < d + eps, the AABB is strictly outside this face.
+        vx = pmax[0] if n[0] >= 0 else pmin[0]
+        vy = pmax[1] if n[1] >= 0 else pmin[1]
+        vz = pmax[2] if n[2] >= 0 else pmin[2]
+        if n[0] * vx + n[1] * vy + n[2] * vz < d + eps:
+            return False
+    return True
+
+
+def walkable_ramp_slope_deg(solid: gc.ConvexSolid) -> Optional[float]:
+    """Return the upward-facing sloped-top angle (in degrees from horizontal) if solid is a ramp."""
+    if solid.is_non_vis_tool or solid.is_skybox or solid.has_disp:
+        return None
+    sloped_angles: List[float] = []
+    for n, _ in solid.planes:
+        # obs.planes uses inward normals; upward-facing face has outward normal +Z => n[2] < 0.
+        if -0.995 < n[2] < -0.05:
+            ang = math.degrees(math.acos(min(1.0, -n[2])))
+            if ang <= 65.0:
+                sloped_angles.append(ang)
+    if not sloped_angles:
+        return None
+    return min(sloped_angles)
+
+
 def audit_vmf_qa(
     vmf_path: Path,
     prt_path: Optional[Path] = None,
@@ -195,6 +226,8 @@ def audit_vmf_qa(
 
     spawn_stuck: List[str] = []
     spawn_outside_rr: List[str] = []
+    spawn_floor_low: List[str] = []
+    min_spawn_floor_delta: Optional[float] = None
     for sp in by_class.get("info_player_teamspawn", []):
         org = am.parse_vec3(sp.get("origin"))
         if not org:
@@ -208,14 +241,50 @@ def audit_vmf_qa(
         pmin = (org[0] - PLAYER_HALF_W, org[1] - PLAYER_HALF_W, org[2] + 1.0)
         pmax = (org[0] + PLAYER_HALF_W, org[1] + PLAYER_HALF_W, org[2] + PLAYER_HEIGHT)
         for obs in solid_obstacles:
-            if bbox_intersects(pmin, pmax, obs.bbox_min, obs.bbox_max, eps=0.5):
+            if player_intersects_convex_solid(pmin, pmax, obs, eps=0.5):
                 spawn_stuck.append(f"spawn id {sid} overlaps solid {obs.solid_id}")
                 break
+        # Check spawn_z >= floor_z + 16
+        floors = [
+            obs for obs in solid_obstacles
+            if obs.bbox_min[0] <= org[0] <= obs.bbox_max[0]
+            and obs.bbox_min[1] <= org[1] <= obs.bbox_max[1]
+            and obs.bbox_max[2] <= org[2] + 32.0
+            and gc.point_in_solid((org[0], org[1], obs.bbox_max[2] - 1.0), obs, eps=1.0)
+        ]
+        if floors:
+            floor_z = max(obs.bbox_max[2] for obs in floors)
+            delta = org[2] - floor_z
+            if min_spawn_floor_delta is None or delta < min_spawn_floor_delta:
+                min_spawn_floor_delta = delta
+            if delta < 16.0 - 0.1:
+                spawn_floor_low.append(f"id {sid} (Z={org[2]:.0f}, floor={floor_z:.0f}, delta={delta:+.1f}u)")
 
     if spawn_outside_rr:
         findings.append(QAFinding("CRITICAL", "Spawns", f"{len(spawn_outside_rr)} spawns outside matching func_respawnroom"))
     if spawn_stuck:
         findings.append(QAFinding("CRITICAL", "Spawns", f"{len(spawn_stuck)} spawns intersect solid geometry (stuck player risk): {'; '.join(spawn_stuck[:5])}"))
+    if spawn_floor_low:
+        findings.append(QAFinding("CRITICAL", "Spawns", f"{len(spawn_floor_low)} spawns below floor_z + 16u: {'; '.join(spawn_floor_low[:5])}"))
+
+    # -------------------------------------------------------------------------
+    # 4b. Walkable Ramp Slope Check (<= 38 deg)
+    # -------------------------------------------------------------------------
+    steep_ramps: List[str] = []
+    max_ramp_angle = 0.0
+    ramp_count = 0
+    for s in solid_obstacles:
+        ang = walkable_ramp_slope_deg(s)
+        if ang is not None:
+            ramp_count += 1
+            if ang > max_ramp_angle:
+                max_ramp_angle = ang
+            if ang > 38.0 + 0.05:
+                steep_ramps.append(f"solid {s.solid_id} ({ang:.1f}°)")
+    if steep_ramps:
+        findings.append(
+            QAFinding("CRITICAL", "Ramps", f"{len(steep_ramps)} walkable ramps exceed 38° (max {max_ramp_angle:.1f}°): {', '.join(steep_ramps[:6])}")
+        )
 
     # -------------------------------------------------------------------------
     # 5. Moving Brush / Swinging Gantry Kinematics Audit
@@ -235,6 +304,10 @@ def audit_vmf_qa(
         rd_dmg = float(rd.get("dmg") or "0")
         rd_speed = float(rd.get("speed") or "0")
         rd_dist = float(rd.get("distance") or "0")
+        rd_sf = int(float(rd.get("spawnflags") or "0"))
+        is_x_axis = bool(rd_sf & 64)
+        is_y_axis = bool(rd_sf & 128)
+        is_vertical_pendulum = is_x_axis or is_y_axis
         rd_conns = gc.parse_connections(rd)
         has_open_loop = any(c.output.lower() == "onfullyopen" for c in rd_conns)
         has_close_loop = any(c.output.lower() == "onfullyclosed" for c in rd_conns)
@@ -242,6 +315,11 @@ def audit_vmf_qa(
         if rd_org is None:
             findings.append(QAFinding("CRITICAL", "Swinging Gantry", f"`{rd_name}` (id {rd_id}) missing `origin` pivot"))
             continue
+
+        if rd_name.lower() == "gantry_beam" and not is_vertical_pendulum:
+            findings.append(
+                QAFinding("CRITICAL", "Swinging Gantry", f"`{rd_name}` (id {rd_id}) missing vertical pendulum axis spawnflag (64=X-axis or 128=Y-axis; got spawnflags={rd_sf})")
+            )
 
         pivot_xy_err = math.hypot(rd_org[0] - cp_pos[0], rd_org[1] - cp_pos[1])
         if pivot_xy_err > 1.0:
@@ -253,16 +331,42 @@ def audit_vmf_qa(
         if not (has_open_loop and has_close_loop):
             findings.append(QAFinding("WARN", "Swinging Gantry", f"`{rd_name}` missing self-looping OnFullyOpen/OnFullyClosed outputs"))
 
-        # Check sweep cylinder clearance against static solid obstacles & nobuild coverage
+        # Check sweep clearance against static solid obstacles & nobuild coverage
         if rd_bb:
             bmin, bmax = rd_bb
-            radius = max(
-                math.hypot(x - rd_org[0], y - rd_org[1])
-                for x in (bmin[0], bmax[0])
-                for y in (bmin[1], bmax[1])
-            )
-            sweep_min = (rd_org[0] - radius, rd_org[1] - radius, bmin[2])
-            sweep_max = (rd_org[0] + radius, rd_org[1] + radius, bmax[2])
+            if is_x_axis:
+                # Vertical pendulum swinging in Y-Z plane around X-axis
+                half_arc_rad = math.radians(min(90.0, max(15.0, rd_dist / 2.0)))
+                arm_len = max(
+                    math.hypot(y - rd_org[1], z - rd_org[2])
+                    for y in (bmin[1], bmax[1])
+                    for z in (bmin[2], bmax[2])
+                )
+                radius = arm_len
+                max_y_ext = arm_len * math.sin(half_arc_rad) + max(abs(bmin[1] - rd_org[1]), abs(bmax[1] - rd_org[1]))
+                sweep_min = (bmin[0], rd_org[1] - max_y_ext, bmin[2])
+                sweep_max = (bmax[0], rd_org[1] + max_y_ext, bmax[2])
+            elif is_y_axis:
+                # Vertical pendulum swinging in X-Z plane around Y-axis
+                half_arc_rad = math.radians(min(90.0, max(15.0, rd_dist / 2.0)))
+                arm_len = max(
+                    math.hypot(x - rd_org[0], z - rd_org[2])
+                    for x in (bmin[0], bmax[0])
+                    for z in (bmin[2], bmax[2])
+                )
+                radius = arm_len
+                max_x_ext = arm_len * math.sin(half_arc_rad) + max(abs(bmin[0] - rd_org[0]), abs(bmax[0] - rd_org[0]))
+                sweep_min = (rd_org[0] - max_x_ext, bmin[1], bmin[2])
+                sweep_max = (rd_org[0] + max_x_ext, bmax[1], bmax[2])
+            else:
+                # Horizontal Z-axis spin
+                radius = max(
+                    math.hypot(x - rd_org[0], y - rd_org[1])
+                    for x in (bmin[0], bmax[0])
+                    for y in (bmin[1], bmax[1])
+                )
+                sweep_min = (rd_org[0] - radius, rd_org[1] - radius, bmin[2])
+                sweep_max = (rd_org[0] + radius, rd_org[1] + radius, bmax[2])
 
             # Verify clearance above CP floor (walkable headroom >= 72u under lowest baffle)
             under_clearance = bmin[2] - cp_pos[2]
@@ -271,19 +375,22 @@ def audit_vmf_qa(
                     QAFinding("CRITICAL", "Swinging Gantry", f"`{rd_name}` lowest Z={bmin[2]:.0f} leaves only {under_clearance:.0f}u above CP Z={cp_pos[2]:.0f} (<72u player height)")
                 )
 
-            # Check if sweep cylinder clips any static structural wall/pillar
+            # Check if sweep volume clips any static structural wall/pillar
             clipping_solids = []
             for obs in solid_obstacles:
-                if obs.bbox_max[2] <= sweep_min[2] + 0.5 or obs.bbox_min[2] >= sweep_max[2] - 0.5:
-                    continue
-                # Closest point on obs XY AABB to pivot
-                cx = max(obs.bbox_min[0], min(rd_org[0], obs.bbox_max[0]))
-                cy = max(obs.bbox_min[1], min(rd_org[1], obs.bbox_max[1]))
-                if math.hypot(cx - rd_org[0], cy - rd_org[1]) < radius - 1.0:
-                    clipping_solids.append(obs.solid_id)
+                if is_vertical_pendulum:
+                    if bbox_intersects(sweep_min, sweep_max, obs.bbox_min, obs.bbox_max, eps=1.0):
+                        clipping_solids.append(obs.solid_id)
+                else:
+                    if obs.bbox_max[2] <= sweep_min[2] + 0.5 or obs.bbox_min[2] >= sweep_max[2] - 0.5:
+                        continue
+                    cx = max(obs.bbox_min[0], min(rd_org[0], obs.bbox_max[0]))
+                    cy = max(obs.bbox_min[1], min(rd_org[1], obs.bbox_max[1]))
+                    if math.hypot(cx - rd_org[0], cy - rd_org[1]) < radius - 1.0:
+                        clipping_solids.append(obs.solid_id)
             if clipping_solids:
                 findings.append(
-                    QAFinding("CRITICAL", "Swinging Gantry", f"`{rd_name}` sweep radius ({radius:.0f}u) clips {len(clipping_solids)} static solid(s): {', '.join(clipping_solids[:6])}")
+                    QAFinding("CRITICAL", "Swinging Gantry", f"`{rd_name}` sweep envelope clips {len(clipping_solids)} static solid(s): {', '.join(clipping_solids[:6])}")
                 )
 
             # Check func_nobuild coverage over gantry
@@ -296,21 +403,21 @@ def audit_vmf_qa(
             if not covered_nb:
                 findings.append(QAFinding("WARN", "Swinging Gantry", f"`{rd_name}` sweep volume not fully enclosed by a `func_nobuild` brush"))
 
+            axis_str = "X-axis (vertical pendulum)" if is_x_axis else ("Y-axis (vertical pendulum)" if is_y_axis else "Z-axis (horizontal spin)")
             gantry_summary.append(
-                f"`{rd_name}` (pivot `{am.fmt_vec(rd_org)}`, radius `{radius:.0f}u`, Z=`[{bmin[2]:.0f}, {bmax[2]:.0f}]`, "
+                f"`{rd_name}` (axis `{axis_str}`, pivot `{am.fmt_vec(rd_org)}`, arm `{radius:.0f}u`, Z=`[{bmin[2]:.0f}, {bmax[2]:.0f}]`, "
                 f"speed `{rd_speed:.0f}°/s`, arc `{rd_dist:.0f}°`, under-CP clearance `{under_clearance:.0f}u`, "
                 f"clips `{len(clipping_solids)}` solids, nobuild=`{'YES' if covered_nb else 'NO'}`)"
             )
 
     # -------------------------------------------------------------------------
-    # 6. Areaportal & Lighting/Env Presence
+    # 6. Areaportal Crash Safety & Lighting/Env Presence
     # -------------------------------------------------------------------------
     ap_ents = by_class.get("func_areaportal", [])
-    for ap in ap_ents:
-        for sb in ap.get_children("solid"):
-            cs = gc.parse_convex_solid(sb, owner="func_areaportal")
-            if cs and not all("TOOLSAREAPORTAL" in m.upper() for m in cs.materials):
-                findings.append(QAFinding("CRITICAL", "Optimization", f"func_areaportal (id {ap.get('id')}) has non-AREAPORTAL face material"))
+    if ap_ents:
+        findings.append(
+            QAFinding("CRITICAL", "Areaportal Safety", f"{len(ap_ents)} `func_areaportal` entities present (TF2 crash risk until manually sealed in Hammer)")
+        )
 
     for req_env in ("light_environment", "env_tonemap_controller", "shadow_control", "env_cubemap"):
         if not by_class.get(req_env):
@@ -351,8 +458,9 @@ def audit_vmf_qa(
         f"| 16-Unit Grid Alignment | **{'PASS' if not off_grid_aa else 'WARN'}** | `{len(off_grid_aa)}/{len(aa_world)}` axis-aligned world solids off 16u grid |",
         f"| Leak / Hull Enclosure | **{'PASS' if not leaked_entities and sky_solids else 'FAIL'}** | `{len(leaked_entities)}` entities outside hull, `{len(sky_solids)}` skybox brushes |",
         f"| Entity I/O Cross-Refs | **{'PASS' if not broken_io_targets else 'FAIL'}** | `{len(broken_io_targets)}` broken targets across `{total_connections}` outputs |",
-        f"| Spawn Clearance & Rooms | **{'PASS' if not (spawn_outside_rr or spawn_stuck) else 'FAIL'}** | `{len(spawn_outside_rr)}` outside respawnroom, `{len(spawn_stuck)}` stuck in solids |",
-        f"| Areaportal Materials | **{'PASS' if all(f.category != 'Optimization' for f in findings) else 'FAIL'}** | `{len(ap_ents)}` `func_areaportal` entities checked |",
+        f"| Spawn Clearance & Rooms | **{'PASS' if not (spawn_outside_rr or spawn_stuck or spawn_floor_low) else 'FAIL'}** | `{len(spawn_outside_rr)}` outside respawnroom, `{len(spawn_stuck)}` stuck in solids, min floor delta `{min_spawn_floor_delta:.1f}u` |" if min_spawn_floor_delta is not None else f"| Spawn Clearance & Rooms | **{'PASS' if not (spawn_outside_rr or spawn_stuck) else 'FAIL'}** | `{len(spawn_outside_rr)}` outside respawnroom, `{len(spawn_stuck)}` stuck in solids |",
+        f"| Walkable Ramp Angles (<=38°) | **{'PASS' if not steep_ramps else 'FAIL'}** | `{ramp_count}` ramps checked, max angle `{max_ramp_angle:.1f}°`, `{len(steep_ramps)}` > 38° |",
+        f"| Areaportal Crash Safety | **{'PASS' if not ap_ents else 'FAIL'}** | `{len(ap_ents)}` `func_areaportal` entities (target: `0`) |",
         "",
         "## 2. Swinging Gantry Kinematics Audit",
         "",
@@ -395,12 +503,16 @@ def audit_vmf_qa(
         "findings": findings,
         "gameplay": gp_res,
         "report_text": report_text,
+        "min_spawn_floor_delta": min_spawn_floor_delta,
+        "max_ramp_angle": max_ramp_angle,
+        "steep_ramps": steep_ramps,
+        "areaportal_count": len(ap_ents),
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Automated TF2 Map QA & Review Runner")
-    parser.add_argument("--vmf", type=Path, default=Path("src/koth_playtest_v3.vmf"))
+    parser.add_argument("--vmf", type=Path, default=Path("src/koth_playtest_v4.vmf"))
     parser.add_argument("--prt", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--all", action="store_true", help="Audit all .vmf files in src/")

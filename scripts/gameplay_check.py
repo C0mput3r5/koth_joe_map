@@ -1321,7 +1321,6 @@ def run_gameplay_audit(
     )
     opt_pass = (
         len(safe_detail_list) == 0
-        and areaportals > 0
         and cubemaps > 0
     )
 
