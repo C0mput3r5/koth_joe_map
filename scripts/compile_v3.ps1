@@ -11,7 +11,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$VmfPath = "src\koth_playtest_v4.vmf",
+    [string]$MapName = "",
+    [string]$VmfPath = "src\koth_playtest_v5.vmf",
     [string]$BuildDir = "build",
     [string]$Tf2Dir = "",
     [switch]$Fast,
@@ -22,6 +23,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ($MapName) {
+    $VmfPath = "src\$MapName.vmf"
+}
 
 # Resolve workspace root from script location (scripts\compile_v3.ps1 -> repo root)
 $RepoRoot = Split-Path -Parent $PSScriptRoot

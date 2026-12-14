@@ -37,6 +37,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import audit_map as am  # noqa: E402
+import audit_ramps_and_theme as art  # noqa: E402
 import gameplay_check as gc  # noqa: E402
 
 Vec3 = am.Vec3
@@ -287,6 +288,48 @@ def audit_vmf_qa(
         )
 
     # -------------------------------------------------------------------------
+    # 4c. Overgrown Foliage, Rubble/Fallen-Wall Clipping & Trimp Ramp Audit
+    # -------------------------------------------------------------------------
+    all_obs_with_sky = [s for s in world_solids + detail_solids if not s.is_non_vis_tool]
+    ramps_meta = []
+    for s in solid_obstacles:
+        det = art.ramp_geometry_details(s)
+        if det:
+            hr, blk = art.check_ramp_headroom(s, all_obs_with_sky)
+            det["headroom"] = hr
+            det["blocker"] = blk
+            ramps_meta.append(det)
+    v7_audit = art.audit_v7_overgrown_features(world_solids, detail_solids, entities, ramps_meta)
+
+    if v7_audit["foliage_solid_bugs"]:
+        findings.append(
+            QAFinding("CRITICAL", "Foliage Clipping", f"{len(v7_audit['foliage_solid_bugs'])} foliage props are solid (!=0): {'; '.join(v7_audit['foliage_solid_bugs'][:4])}")
+        )
+    if v7_audit["rubble_unclipped"]:
+        findings.append(
+            QAFinding("CRITICAL", "Rubble Clipping", f"{len(v7_audit['rubble_unclipped'])} rubble mounds missing playerclip smoothing: {', '.join(v7_audit['rubble_unclipped'][:6])}")
+        )
+    if v7_audit["fallen_unclipped"]:
+        findings.append(
+            QAFinding("CRITICAL", "Fallen-Wall Clipping", f"{len(v7_audit['fallen_unclipped'])} fallen walls missing playerclip smoothing: {', '.join(v7_audit['fallen_unclipped'][:6])}")
+        )
+    for feat_lbl, err_k, unm_k in [
+        ("Foliage", "foliage_max_err", "foliage_unmatched"),
+        ("Rubble", "rubble_max_err", "rubble_unmatched"),
+        ("Fallen Walls", "fallen_max_err", "fallen_unmatched"),
+        ("Trimp Ramps", "trimp_max_err", "trimp_unmatched"),
+    ]:
+        if float(v7_audit[err_k]) > 0.05 or int(v7_audit[unm_k]) > 0:
+            findings.append(
+                QAFinding("CRITICAL", f"Symmetry: {feat_lbl}", f"max_err={float(v7_audit[err_k]):.2f}u, unmatched={v7_audit[unm_k]}")
+            )
+    if v7_audit["foliage_count"] > 0 or "_v7" in vmf_path.stem.lower():
+        if int(v7_audit["trimp_red_count"]) < 2 or int(v7_audit["trimp_blu_count"]) < 2:
+            findings.append(
+                QAFinding("CRITICAL", "Trimp Ramps", f"Expected >= 4 symmetric trimp ramps (2 RED, 2 BLU), found {v7_audit['trimp_red_count']} RED / {v7_audit['trimp_blu_count']} BLU")
+            )
+
+    # -------------------------------------------------------------------------
     # 5. Moving Brush / Swinging Gantry Kinematics Audit
     # -------------------------------------------------------------------------
     gantry_summary: List[str] = []
@@ -460,6 +503,9 @@ def audit_vmf_qa(
         f"| Entity I/O Cross-Refs | **{'PASS' if not broken_io_targets else 'FAIL'}** | `{len(broken_io_targets)}` broken targets across `{total_connections}` outputs |",
         f"| Spawn Clearance & Rooms | **{'PASS' if not (spawn_outside_rr or spawn_stuck or spawn_floor_low) else 'FAIL'}** | `{len(spawn_outside_rr)}` outside respawnroom, `{len(spawn_stuck)}` stuck in solids, min floor delta `{min_spawn_floor_delta:.1f}u` |" if min_spawn_floor_delta is not None else f"| Spawn Clearance & Rooms | **{'PASS' if not (spawn_outside_rr or spawn_stuck) else 'FAIL'}** | `{len(spawn_outside_rr)}` outside respawnroom, `{len(spawn_stuck)}` stuck in solids |",
         f"| Walkable Ramp Angles (<=38°) | **{'PASS' if not steep_ramps else 'FAIL'}** | `{ramp_count}` ramps checked, max angle `{max_ramp_angle:.1f}°`, `{len(steep_ramps)}` > 38° |",
+        f"| Foliage Non-Solid (`solid=0`) | **{'PASS' if not v7_audit['foliage_solid_bugs'] else 'FAIL'}** | `{v7_audit['foliage_count']}` foliage/rebar props, `{len(v7_audit['foliage_solid_bugs'])}` clipping issues, sym err `{float(v7_audit['foliage_max_err']):.2f}u` |",
+        f"| Rubble & Fallen-Wall Clipping | **{'PASS' if not (v7_audit['rubble_unclipped'] or v7_audit['fallen_unclipped']) else 'FAIL'}** | `{v7_audit['rubble_count']}` rubble (`{len(v7_audit['rubble_unclipped'])}` unclipped), `{v7_audit['fallen_count']}` fallen walls (`{len(v7_audit['fallen_unclipped'])}` unclipped) |",
+        f"| Dedicated Trimp Ramps | **{'PASS' if (int(v7_audit['trimp_red_count']) >= 2 and int(v7_audit['trimp_blu_count']) >= 2) or (v7_audit['foliage_count'] == 0 and '_v7' not in vmf_path.stem.lower()) else 'FAIL'}** | `{len(v7_audit['trimp_ramps'])}` qualified (`{v7_audit['trimp_red_count']}` RED / `{v7_audit['trimp_blu_count']}` BLU), sym err `{float(v7_audit['trimp_max_err']):.2f}u` |",
         f"| Areaportal Crash Safety | **{'PASS' if not ap_ents else 'FAIL'}** | `{len(ap_ents)}` `func_areaportal` entities (target: `0`) |",
         "",
         "## 2. Swinging Gantry Kinematics Audit",
@@ -507,6 +553,7 @@ def audit_vmf_qa(
         "max_ramp_angle": max_ramp_angle,
         "steep_ramps": steep_ramps,
         "areaportal_count": len(ap_ents),
+        "v7_audit": v7_audit,
     }
 
 

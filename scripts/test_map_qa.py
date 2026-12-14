@@ -29,6 +29,8 @@ V2_PRT = REPO_ROOT / "build" / "koth_playtest_v2.prt"
 V3_VMF = REPO_ROOT / "src" / "koth_playtest_v3.vmf"
 V4_VMF = REPO_ROOT / "src" / "koth_playtest_v4.vmf"
 V4_PRT = REPO_ROOT / "build" / "koth_playtest_v4.prt"
+V7_VMF = REPO_ROOT / "src" / "koth_playtest_v7.vmf"
+V7_PRT = REPO_ROOT / "build" / "koth_playtest_v7.prt"
 
 
 class TestCoreAlgorithms(unittest.TestCase):
@@ -247,6 +249,107 @@ class TestV2BaselineRegression(unittest.TestCase):
         self.assertEqual(res["safe_detail_count"], 143)
         self.assertEqual(res["verify_seal_count"], 37)
         self.assertGreaterEqual(len(res["io_issues"]), 8)
+
+
+class TestV7MapQA(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not V7_VMF.exists():
+            raise unittest.SkipTest("src/koth_playtest_v7.vmf not found")
+        prt = V7_PRT if V7_PRT.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(V7_VMF, prt_path=prt, out_report=None)
+        cls.v7 = cls.qa_res["v7_audit"]
+
+    def test_v7_zero_structural_and_overgrown_critical_findings(self) -> None:
+        non_gameplay_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(
+            len(non_gameplay_crit),
+            0,
+            f"Unexpected structural/v7 CRITICAL findings: {[f'{f.category}: {f.message}' for f in non_gameplay_crit]}",
+        )
+
+    def test_v7_foliage_nonsolid_and_symmetric(self) -> None:
+        self.assertGreaterEqual(self.v7["foliage_count"], 20)
+        self.assertEqual(len(self.v7["foliage_solid_bugs"]), 0)
+        self.assertAlmostEqual(float(self.v7["foliage_max_err"]), 0.0, places=3)
+        self.assertEqual(self.v7["foliage_unmatched"], 0)
+
+    def test_v7_rubble_and_fallen_walls_clipped_and_symmetric(self) -> None:
+        self.assertGreaterEqual(self.v7["rubble_count"], 8)
+        self.assertEqual(len(self.v7["rubble_unclipped"]), 0)
+        self.assertAlmostEqual(float(self.v7["rubble_max_err"]), 0.0, places=3)
+        self.assertEqual(self.v7["rubble_unmatched"], 0)
+
+        self.assertGreaterEqual(self.v7["fallen_count"], 4)
+        self.assertEqual(len(self.v7["fallen_unclipped"]), 0)
+        self.assertAlmostEqual(float(self.v7["fallen_max_err"]), 0.0, places=3)
+        self.assertEqual(self.v7["fallen_unmatched"], 0)
+
+    def test_v7_four_symmetric_trimp_ramps(self) -> None:
+        self.assertGreaterEqual(self.v7["trimp_red_count"], 2)
+        self.assertGreaterEqual(self.v7["trimp_blu_count"], 2)
+        self.assertAlmostEqual(float(self.v7["trimp_max_err"]), 0.0, places=3)
+        self.assertEqual(self.v7["trimp_unmatched"], 0)
+        for r in self.v7["trimp_ramps"]:
+            tq = r["trimp"]
+            self.assertGreaterEqual(float(r["walk_width"]), 192.0)
+            self.assertGreaterEqual(float(r["slope_deg"]), 24.0)
+            self.assertLessEqual(float(r["slope_deg"]), 35.0)
+            self.assertGreaterEqual(float(tq["runup_len"]), 384.0)
+            self.assertGreaterEqual(float(r["headroom"]), 768.0)
+            self.assertTrue(tq["crest_lip_clear"])
+            self.assertTrue(tq["has_clip"])
+
+    def test_v7_no_brush_overlap_no_sightline_regression_and_compact_props(self) -> None:
+        # 1. No sightline regression vs v6 baseline (1868u)
+        gp = gc.run_gameplay_audit(V7_VMF, V7_PRT if V7_PRT.exists() else None, report_path=None)
+        self.assertLessEqual(
+            gp["max_mid_sightline"],
+            1900.0,
+            f"v7 opened a sniper sightline ({gp['max_mid_sightline']:.1f}u > 1900u)",
+        )
+
+        # 2. No oversized cliff/pit/vine props in v7
+        vmf7 = am.parse_vmf(V7_VMF)
+        banned = {
+            "models/props_mining/mining_scaffolding01.mdl",
+            "models/props_barnblitz/pit_rebar_bb.mdl",
+            "models/props_island/hanging_vine01.mdl",
+            "models/props_island/island_hanging_vine03_short.mdl",
+        }
+        for e in vmf7.get_children("entity"):
+            if (e.get("classname") or "").lower() == "prop_static":
+                mdl = (e.get("model") or "").lower()
+                self.assertNotIn(mdl, banned, f"Oversized/misaligned prop found in v7: {mdl}")
+
+        # 3. Zero Z-fighting overlaps between new v7 detail solids and v6 world/detail geometry
+        v6_path = V7_VMF.parent / "koth_playtest_v6.vmf"
+        if v6_path.exists():
+            import build_v5 as b5
+            v6_max_id = b5.max_id_in_tree(am.parse_vmf(v6_path))
+            world7 = vmf7.get_children("world")[0]
+            all7 = [cs for sb in world7.get_children("solid") if (cs := gc.parse_convex_solid(sb, "world"))]
+            for e in vmf7.get_children("entity"):
+                if (e.get("classname") or "").lower() == "func_detail":
+                    for sb in e.get_children("solid"):
+                        cs = gc.parse_convex_solid(sb, "func_detail")
+                        if cs:
+                            all7.append(cs)
+            vis7 = [s for s in all7 if not s.is_non_vis_tool and not s.is_skybox]
+            v6_geom = [s for s in vis7 if int(s.solid_id) <= v6_max_id]
+            v7_geom = [s for s in vis7 if int(s.solid_id) > v6_max_id]
+            overlaps = []
+            for s7 in v7_geom:
+                for s6 in v6_geom:
+                    ox = min(s7.bbox_max[0], s6.bbox_max[0]) - max(s7.bbox_min[0], s6.bbox_min[0])
+                    oy = min(s7.bbox_max[1], s6.bbox_max[1]) - max(s7.bbox_min[1], s6.bbox_min[1])
+                    oz = min(s7.bbox_max[2], s6.bbox_max[2]) - max(s7.bbox_min[2], s6.bbox_min[2])
+                    if ox > 1.0 and oy > 1.0 and oz > 1.0:
+                        overlaps.append((s7.solid_id, s6.solid_id))
+            self.assertEqual(overlaps, [], f"v7 brushes overlap v6 geometry: {overlaps}")
 
 
 if __name__ == "__main__":
