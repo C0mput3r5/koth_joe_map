@@ -753,7 +753,10 @@ def run_gameplay_audit(
     top_sky = max(sky_solids, key=lambda s: s.bbox_min[2]) if sky_solids else None
     skybox_ceiling_z = top_sky.bbox_min[2] if top_sky else wmax[2]
 
-    # Detect CP floor Z and lower mid floor Z from world solids directly under (cp_x, cp_y)
+    # Detect CP floor Z and lower mid floor Z from world solids directly under (cp_x, cp_y).
+    # When the CP sits atop a hollow trapdoor/brush-entity deck (e.g. v16+ glass trapdoor),
+    # no world solid sits at Z~304 under (0,0); use trigger_capture_area min Z so Upper Mid
+    # raycasts & ceiling clearance measure the real CP fighting deck rather than the underpass.
     mid_floor_candidates = [
         s
         for s in world_solids
@@ -764,10 +767,25 @@ def run_gameplay_audit(
         and s.bbox_max[2] <= cp_pos[2] + 8.0
     ]
     mid_floor_candidates.sort(key=lambda s: s.bbox_max[2], reverse=True)
+    cap_areas_early = by_class.get("trigger_capture_area", [])
+    cap_area_min_z: Optional[float] = None
+    if cap_areas_early:
+        cab = am.entity_bbox(cap_areas_early[0])
+        if cab is not None:
+            cap_area_min_z = cab[0][2]
+
     cp_floor_solid = mid_floor_candidates[0] if mid_floor_candidates else None
-    cp_floor_z = cp_floor_solid.bbox_max[2] if cp_floor_solid else (cp_pos[2] - 1.0)
-    lower_mid_solid = mid_floor_candidates[1] if len(mid_floor_candidates) > 1 else None
-    lower_mid_z = lower_mid_solid.bbox_max[2] if lower_mid_solid else 0.0
+    if cap_area_min_z is not None and (
+        cp_floor_solid is None or cp_floor_solid.bbox_max[2] < cap_area_min_z - 16.0
+    ):
+        cp_floor_z = cap_area_min_z
+        lower_mid_solid = cp_floor_solid
+        cp_floor_solid = None
+        lower_mid_z = lower_mid_solid.bbox_max[2] if lower_mid_solid else 0.0
+    else:
+        cp_floor_z = cp_floor_solid.bbox_max[2] if cp_floor_solid else (cp_pos[2] - 1.0)
+        lower_mid_solid = mid_floor_candidates[1] if len(mid_floor_candidates) > 1 else None
+        lower_mid_z = lower_mid_solid.bbox_max[2] if lower_mid_solid else 0.0
 
     # =========================================================================
     # 1. SYMMETRY AUDIT

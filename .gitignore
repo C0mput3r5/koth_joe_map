@@ -1,4 +1,4 @@
-﻿# Compiled binaries & build artifacts (use GitHub Releases or compile_v3.ps1)
+# Compiled binaries & build artifacts (use GitHub Releases or compile_v3.ps1)
 build/*.bsp
 build/*.prt
 build/*.log

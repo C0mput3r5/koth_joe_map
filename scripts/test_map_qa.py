@@ -10,6 +10,7 @@ or via the unified QA runner:
 
 from __future__ import annotations
 
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -3546,6 +3547,2018 @@ class TestV19MapQA(unittest.TestCase):
         comp_roots = {_find(i) for i in range(n)}
         self.assertEqual(len(comp_roots), 1, f"Static solids in v19 split into {len(comp_roots)} disconnected components")
 
+
+class TestV20MapQA(unittest.TestCase):
+    """v20 Lean & Iconic 3-Layer KOTH: Shorter Length, Huge Skybox Height & Crisp Boosts."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v20_path = REPO_ROOT / "src" / "koth_playtest_v20.vmf"
+        cls.v20_prt = REPO_ROOT / "build" / "koth_playtest_v20.prt"
+        if not cls.v20_path.exists():
+            raise unittest.SkipTest("src/koth_playtest_v20.vmf not generated")
+        prt = cls.v20_prt if cls.v20_prt.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(cls.v20_path, prt_path=prt, out_report=None)
+        cls.gp = cls.qa_res["gameplay"]
+        cls.vmf = am.parse_vmf(cls.v20_path)
+        cls.world = cls.vmf.get_children("world")[0]
+        cls.ents = cls.vmf.get_children("entity")
+
+    def test_v20_skybox_ceiling_and_cp_headroom(self) -> None:
+        lid = [s for s in self.world.get_children("solid") if (s.get("id") or "") == "686"]
+        self.assertEqual(len(lid), 1, "Expected skybox ceiling lid solid 686")
+        si = am.analyze_solid(lid[0])
+        self.assertGreaterEqual(si.bbox_min[2], 2560.0, f"Skybox ceiling {si.bbox_min[2]} < 2560")
+        cp_z = 320.0
+        self.assertGreaterEqual(si.bbox_min[2] - cp_z, 2200.0, "Expected >= 2,200u headroom above Mid CP")
+
+    def test_v20_forward_spawns_compact_symmetric_and_zero_overlaps(self) -> None:
+        spawns = [e for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        red = [e for e in spawns if (e.get("TeamNum") or e.get("teamnum")) == "2"]
+        blu = [e for e in spawns if (e.get("TeamNum") or e.get("teamnum")) == "3"]
+        self.assertEqual(len(red), 16, f"Expected 16 RED spawns, got {len(red)}")
+        self.assertEqual(len(blu), 16, f"Expected 16 BLU spawns, got {len(blu)}")
+
+        all_pts = []
+        for sp in red:
+            x, y, z = [float(v) for v in (sp.get("origin") or "0 0 0").split()]
+            self.assertGreaterEqual(x, -2768.0)
+            self.assertLessEqual(x, -2560.0)
+            self.assertGreaterEqual(y, -848.0)
+            self.assertLessEqual(y, -48.0)
+            all_pts.append((x, y, z))
+        for sp in blu:
+            x, y, z = [float(v) for v in (sp.get("origin") or "0 0 0").split()]
+            self.assertGreaterEqual(x, 2560.0)
+            self.assertLessEqual(x, 2768.0)
+            self.assertGreaterEqual(y, 48.0)
+            self.assertLessEqual(y, 848.0)
+            all_pts.append((x, y, z))
+
+        avg_xy = sum(math.hypot(x, y) for x, y, _ in all_pts) / len(all_pts)
+        self.assertLessEqual(avg_xy, 2850.0, f"avg_xy_to_cp {avg_xy:.1f}u > 2850u")
+        self.assertAlmostEqual(self.gp["spawn_max_err"], 0.0, places=3)
+        self.assertEqual(self.gp["spawn_flagged_count"], 0)
+
+        # Mutual spacing >= 64u and >= 96u from resupply lockers
+        lockers = [
+            tuple(float(v) for v in (e.get("origin") or "0 0 0").split())
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "prop_dynamic"
+            and "resupply_locker" in (e.get("model") or "").lower()
+            and abs(float((e.get("origin") or "0 0 0").split()[0])) <= 2800.0
+        ]
+        self.assertEqual(len(lockers), 2, "Expected 2 Forward Spawn resupply lockers")
+        for i, (x0, y0, z0) in enumerate(all_pts):
+            for lx, ly, _ in lockers:
+                if (x0 < 0) == (lx < 0):
+                    self.assertGreaterEqual(
+                        math.hypot(x0 - lx, y0 - ly), 96.0,
+                        f"Spawn ({x0},{y0}) too close to resupply locker ({lx},{ly})",
+                    )
+            for j in range(i + 1, len(all_pts)):
+                x1, y1, _ = all_pts[j]
+                self.assertGreaterEqual(math.hypot(x0 - x1, y0 - y1), 64.0)
+
+        # Zero overlap with any trigger_push, trigger_teleport, trigger_multiple, func_regenerate
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn not in ("trigger_push", "trigger_teleport", "trigger_multiple", "func_regenerate"):
+                continue
+            bb = am.entity_bbox(e)
+            if not bb:
+                continue
+            for sx, sy, sz in all_pts:
+                if (bb[0][0] - 24 < sx < bb[1][0] + 24 and
+                    bb[0][1] - 24 < sy < bb[1][1] + 24 and
+                    bb[0][2] < sz + 72 and sz < bb[1][2]):
+                    self.fail(f"Spawn ({sx},{sy},{sz}) overlaps {cn} {e.get('id')} {e.get('targetname')}")
+
+        # Forward spawn doors, visualizers, respawnrooms, and regenerates exist
+        names = {e.get("targetname") or "" for e in self.ents}
+        for req in (
+            "respawn_red_fwd", "respawn_blue_fwd",
+            "resupply_red_fwd", "resupply_blue_fwd",
+            "red_fwd_door1", "red_fwd_door2",
+            "blue_fwd_door1", "blue_fwd_door2",
+        ):
+            self.assertIn(req, names, f"Missing Forward Spawn entity {req}")
+
+        # Forward spawn doors open fast (>=600), fit inside ceiling Z=640, and visualizers show NO_ENTRY
+        fwd_doors = [
+            e for e in self.ents
+            if (e.get("classname") or "").lower() == "func_door" and "_fwd_door" in (e.get("targetname") or "")
+        ]
+        self.assertEqual(len(fwd_doors), 4)
+        for fd in fwd_doors:
+            self.assertGreaterEqual(float(fd.get("speed") or "0"), 600.0)
+            dbb = am.entity_bbox(fd)
+            self.assertLessEqual(dbb[1][2] + (dbb[1][2] - dbb[0][2]), 640.5, f"Door {fd.get('targetname')} clips through roof")
+        fwd_vis = [
+            e for e in self.ents
+            if (e.get("classname") or "").lower() == "func_respawnroomvisualizer"
+            and (e.get("respawnroomname") or "").endswith("_fwd")
+        ]
+        self.assertEqual(len(fwd_vis), 4)
+        for fv in fwd_vis:
+            mats = {
+                (side.get("material") or "").upper()
+                for s in fv.get_children("solid")
+                for side in s.get_children("side")
+            }
+            self.assertIn("OVERLAYS/NO_ENTRY", mats, f"Forward visualizer {fv.get('id')} missing OVERLAYS/NO_ENTRY")
+
+    def test_v20_decluttered_boost_count(self) -> None:
+        pushes = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_push"]
+        self.assertLessEqual(len(pushes), 16, f"Expected <= 16 trigger_push entities, got {len(pushes)}")
+        self.assertGreaterEqual(len(pushes), 6, f"Expected >= 6 crisp trigger_push entities, got {len(pushes)}")
+        push_names = {e.get("targetname") or "" for e in pushes}
+        for req in ("wind_red_push", "wind_blu_push", "pipe_slingshot_north", "pipe_slingshot_south"):
+            self.assertIn(req, push_names, f"Missing expected core push {req}")
+
+    def test_v20_scenic_biodome_and_monorail_height_and_obb_clear(self) -> None:
+        # Biodome (func_detail 29637) lifted >= 1920 (excluding its 10 grounding columns) and 0 angled ramps
+        biodome = [e for e in self.ents if (e.get("classname") or "").lower() == "func_detail" and (e.get("id") or "") == "29637"]
+        self.assertEqual(len(biodome), 1, "Expected Biodome func_detail 29637")
+        canopy_count = 0
+        for s in biodome[0].get_children("solid"):
+            si = am.analyze_solid(s)
+            self.assertEqual(si.angled_sides, 0, f"Biodome should have 0 walkable ramps, found angled solid {si.solid_id}")
+            if si.bbox_min[2] >= 1000.0:
+                self.assertGreaterEqual(si.bbox_min[2], 1920.0, f"Biodome solid {si.solid_id} below Z=1920: {si.bbox_min[2]}")
+                canopy_count += 1
+        self.assertGreaterEqual(canopy_count, 80)
+
+        # Monorail cars & path_tracks >= 1500 and 0 rotated OBB collisions against static solids
+        cars = [e for e in self.ents if (e.get("classname") or "").lower() == "func_tracktrain" and (e.get("targetname") or "").startswith("monorail_")]
+        self.assertEqual(len(cars), 2)
+        for c in cars:
+            bb = am.entity_bbox(c)
+            self.assertIsNotNone(bb)
+            self.assertGreaterEqual(bb[0][2], 1500.0, f"Monorail car {c.get('targetname')} below Z=1500: {bb[0][2]}")
+
+        pts = []
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "path_track" and (e.get("targetname") or "").startswith("monorail_pt_"):
+                idx = int((e.get("targetname") or "").split("_")[-1])
+                x, y, z = [float(v) for v in (e.get("origin") or "0 0 0").split()]
+                self.assertGreaterEqual(z, 1500.0)
+                pts.append((idx, x, y, z))
+        self.assertEqual(len(pts), 24)
+        pts.sort()
+
+        static_bbs = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            static_bbs.append((s.get("id") or "", si.bbox_min, si.bbox_max))
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    static_bbs.append((s.get("id") or "", si.bbox_min, si.bbox_max))
+
+        for i in range(len(pts)):
+            _, x0, y0, z0 = pts[i]
+            _, x1, y1, z1 = pts[(i + 1) % len(pts)]
+            dx, dy = x1 - x0, y1 - y0
+            L = math.hypot(dx, dy)
+            ux, uy = dx / L, dy / L
+            vx, vy = -uy, ux
+            steps = max(2, int(L // 64))
+            for k in range(steps + 1):
+                t = k / steps
+                cx, cy = x0 + dx * t, y0 + dy * t
+                hx = abs(ux) * 112.0 + abs(vx) * 48.0
+                hy = abs(uy) * 112.0 + abs(vy) * 48.0
+                for sid, b0, b1 in static_bbs:
+                    if b1[2] <= z0 + 0.5 or b0[2] >= z0 + 127.5:
+                        continue
+                    if b1[0] <= cx - hx + 0.5 or b0[0] >= cx + hx - 0.5:
+                        continue
+                    if b1[1] <= cy - hy + 0.5 or b0[1] >= cy + hy - 0.5:
+                        continue
+                    bcx, bcy = 0.5 * (b0[0] + b1[0]), 0.5 * (b0[1] + b1[1])
+                    bhx, bhy = 0.5 * (b1[0] - b0[0]), 0.5 * (b1[1] - b0[1])
+                    rx, ry = bcx - cx, bcy - cy
+                    if (abs(rx * ux + ry * uy) < 112.0 + abs(ux) * bhx + abs(uy) * bhy - 0.5 and
+                        abs(rx * vx + ry * vy) < 48.0 + abs(vx) * bhx + abs(vy) * bhy - 0.5):
+                        self.fail(f"Monorail OBB collision at seg {i} ({cx:.0f},{cy:.0f}) with solid {sid}")
+
+    def test_v20_cp_trapdoor_tesla_chandelier_and_vscript_intact(self) -> None:
+        names = {e.get("targetname") or "" for e in self.ents}
+        for req in (
+            "mid_glass_chandelier",
+            "cp_trapdoor_west",
+            "cp_trapdoor_east",
+            "cp_trapdoor_relay",
+            "vault_tesla_hurt",
+            "vault_tesla_fx",
+            "v19_scale_mgr",
+        ):
+            self.assertIn(req, names, f"Missing signature v20 entity {req}")
+        self.assertTrue((REPO_ROOT / "scripts" / "v19_adaptive_scale.nut").exists())
+
+    def test_v20_single_connected_component_zero_areaportals_and_zero_new_overlaps(self) -> None:
+        non_gp_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(
+            len(non_gp_crit), 0,
+            f"Unexpected v20 structural CRITICALs: {[f'{f.category}: {f.message}' for f in non_gp_crit]}",
+        )
+        self.assertEqual(self.qa_res["areaportal_count"], 0)
+        self.assertEqual(len(self.gp["io_issues"]), 0, f"IO issues: {self.gp['io_issues']}")
+        for la in [e for e in self.ents if (e.get("classname") or "").lower() == "logic_auto"]:
+            self.assertEqual((la.get("spawnflags") or "0").strip(), "0")
+
+        # Single face-connected static-solid component (0 floating solids) + 0 overlaps on new v20 brushes
+        tool_prefixes = (
+            "TOOLS/TOOLSSKYBOX", "TOOLS/TOOLSPLAYERCLIP", "TOOLS/TOOLSCLIP",
+            "TOOLS/TOOLSTRIGGER", "TOOLS/TOOLSNODRAW", "TOOLS/TOOLSBLOCKBULLETS",
+        )
+        static_solids = []
+        all_solids = []
+
+        def _collect(owner_cn: str, solid_list) -> None:
+            for s in solid_list:
+                si = am.analyze_solid(s)
+                sid = int(s.get("id") or "0")
+                bb = (*si.bbox_min, *si.bbox_max)
+                all_solids.append((owner_cn, sid, bb))
+                mats = [m.upper() for m in si.materials]
+                if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                    continue
+                static_solids.append((owner_cn, sid, bb))
+
+        _collect("world", self.world.get_children("solid"))
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("func_detail", "func_brush", "func_illusionary"):
+                _collect(cn, e.get_children("solid"))
+
+        # Check new v20 solids (id > 30079) have 0 overlaps with any static solid
+        new_solids = [x for x in all_solids if x[1] > 30079]
+        for src1, id1, a in new_solids:
+            for src2, id2, b in all_solids:
+                if id1 == id2 or (id2 > 30079 and id2 < id1):
+                    continue
+                if min(a[3], b[3]) - max(a[0], b[0]) > 0.5 and \
+                   min(a[4], b[4]) - max(a[1], b[1]) > 0.5 and \
+                   min(a[5], b[5]) - max(a[2], b[2]) > 0.5:
+                    self.fail(f"v20 solid overlap: {src1}:{id1} vs {src2}:{id2}")
+
+        # New v20 solids must NOT overlap trigger_push, trigger_teleport, or moving brush entities
+        blocked_cns = {"trigger_push", "trigger_teleport", "func_door", "func_tracktrain", "func_movelinear", "func_rotating"}
+        for e in self.ents:
+            ecn = (e.get("classname") or "").lower()
+            if ecn not in blocked_cns:
+                continue
+            ebb = am.entity_bbox(e)
+            if not ebb:
+                continue
+            b = (*ebb[0], *ebb[1])
+            for src1, id1, a in new_solids:
+                if min(a[3], b[3]) - max(a[0], b[0]) > 0.5 and \
+                   min(a[4], b[4]) - max(a[1], b[1]) > 0.5 and \
+                   min(a[5], b[5]) - max(a[2], b[2]) > 0.5:
+                    self.fail(f"v20 solid {src1}:{id1} overlaps {ecn}:{e.get('targetname')}")
+
+        # Zero missing METAL/METALFLOOR001 materials
+        for e in self.ents:
+            for s in e.get_children("solid"):
+                for side in s.get_children("side"):
+                    self.assertNotEqual(
+                        (side.get("material") or "").upper(),
+                        "METAL/METALFLOOR001",
+                        f"Missing TF2 material METAL/METALFLOOR001 on {e.get('classname')}:{e.get('targetname')}",
+                    )
+
+        def _face_contact(a, b, eps: float = 1.0) -> bool:
+            ox = min(a[3], b[3]) - max(a[0], b[0])
+            oy = min(a[4], b[4]) - max(a[1], b[1])
+            oz = min(a[5], b[5]) - max(a[2], b[2])
+            if ox < -eps or oy < -eps or oz < -eps:
+                return False
+            return sum(1 for o in (ox, oy, oz) if o > 0.5) >= 2
+
+        n = len(static_solids)
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            ai = static_solids[i][2]
+            for j in range(i + 1, n):
+                if _face_contact(ai, static_solids[j][2]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        comp_roots = {_find(i) for i in range(n)}
+        self.assertEqual(len(comp_roots), 1, f"Static solids in v20 split into {len(comp_roots)} disconnected components")
+
+
+class TestV21MapQA(unittest.TestCase):
+    """v21 Real Valve Shutter Spawn Doors, Spawn/Exit Flow & Inert Pipe-Tube Cleanup."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v21_path = REPO_ROOT / "src" / "koth_playtest_v21.vmf"
+        cls.v21_prt = REPO_ROOT / "build" / "koth_playtest_v21.prt"
+        if not cls.v21_path.exists():
+            raise unittest.SkipTest("src/koth_playtest_v21.vmf not generated")
+        prt = cls.v21_prt if cls.v21_prt.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(cls.v21_path, prt_path=prt, out_report=None)
+        cls.gp = cls.qa_res["gameplay"]
+        cls.vmf = am.parse_vmf(cls.v21_path)
+        cls.world = cls.vmf.get_children("world")[0]
+        cls.ents = cls.vmf.get_children("entity")
+
+    def test_v21_real_shutter_doors_crush_proof_and_vpk_verified(self) -> None:
+        fwd_doors = {
+            (e.get("targetname") or ""): e
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "func_door"
+            and "_fwd_door" in (e.get("targetname") or "")
+        }
+        self.assertEqual(
+            set(fwd_doors.keys()),
+            {"red_fwd_door1", "red_fwd_door2", "blue_fwd_door1", "blue_fwd_door2"},
+        )
+
+        # Parented shutter prop_dynamic lookup
+        shutter_props = {
+            (e.get("parentname") or ""): e
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "prop_dynamic"
+            and "door_slide_large_door.mdl" in (e.get("model") or "").lower()
+        }
+        frame_props = [
+            e for e in self.ents
+            if (e.get("classname") or "").lower() == "prop_static"
+            and "door_slide_large_frame.mdl" in (e.get("model") or "").lower()
+        ]
+        self.assertEqual(len(frame_props), 4, "Expected 4 grounded door_slide_large_frame.mdl frames")
+        for fp in frame_props:
+            self.assertEqual((fp.get("solid") or "").strip(), "0")
+
+        vpk_dir = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\tf2_misc_dir.vpk")
+        vpk_data = vpk_dir.read_bytes() if vpk_dir.exists() else None
+
+        for dname, fd in fwd_doors.items():
+            self.assertEqual((fd.get("wait") or "").strip(), "-1", f"{dname} must have wait=-1")
+            self.assertEqual((fd.get("dmg") or "").strip(), "0", f"{dname} must have dmg=0")
+            self.assertEqual((fd.get("forceclosed") or "").strip(), "0", f"{dname} must have forceclosed=0")
+            self.assertGreaterEqual(float(fd.get("speed") or "0"), 500.0, f"{dname} speed < 500")
+            self.assertEqual((fd.get("spawnflags") or "0").strip(), "0", f"{dname} spawnflags != 0")
+            self.assertIn("door_metal_medium_open", (fd.get("noise1") or "").lower())
+            self.assertIn("door_metal_medium_close", (fd.get("noise2") or "").lower())
+
+            # All brush faces must be TOOLS/TOOLSNODRAW
+            mats = {
+                (side.get("material") or "").upper()
+                for s in fd.get_children("solid")
+                for side in s.get_children("side")
+            }
+            self.assertEqual(mats, {"TOOLS/TOOLSNODRAW"}, f"{dname} faces must be TOOLS/TOOLSNODRAW, got {mats}")
+
+            # 192x128u doorway retracting cleanly under Z=640 roof
+            dbb = am.entity_bbox(fd)
+            self.assertAlmostEqual(dbb[1][1] - dbb[0][1], 192.0, places=1)
+            self.assertAlmostEqual(dbb[1][2] - dbb[0][2], 128.0, places=1)
+            self.assertLessEqual(dbb[1][2] + (dbb[1][2] - dbb[0][2]), 640.5)
+
+            # Parented real shutter prop_dynamic with solid=0
+            self.assertIn(dname, shutter_props, f"Missing parented shutter prop_dynamic for {dname}")
+            sp = shutter_props[dname]
+            self.assertEqual((sp.get("solid") or "").strip(), "0", f"Shutter prop for {dname} must be solid=0")
+            mdl = (sp.get("model") or "").strip().lower().replace("\\", "/")
+            self.assertEqual(mdl, "models/props_gameplay/door_slide_large_door.mdl")
+            if vpk_data is not None:
+                self.assertIn(b"door_slide_large_door", vpk_data)
+
+            # Verify actual door_slide_large_door.mdl VVD leaf (local Y in [-27.08, -25.61], identity root bone)
+            # sits strictly INSIDE the 16u-thick func_door wall X-span so it never floats outside the wall!
+            ox, oy, oz = [float(v) for v in (sp.get("origin") or "0 0 0").split()]
+            yaw = float((sp.get("angles") or "0 0 0").split()[1]) % 360.0
+            rad = math.radians(yaw)
+            # world_x = ox + local_x*cos(yaw) - local_y*sin(yaw); for local_x=0: world_x = ox - local_y*sin(yaw)
+            wx_a = ox - (-27.08) * math.sin(rad)
+            wx_b = ox - (-25.61) * math.sin(rad)
+            mesh_x0, mesh_x1 = min(wx_a, wx_b), max(wx_a, wx_b)
+            self.assertGreaterEqual(
+                mesh_x0, dbb[0][0] + 1.0,
+                f"{dname} shutter leaf X=[{mesh_x0:.2f},{mesh_x1:.2f}] protrudes outside wall [{dbb[0][0]},{dbb[1][0]}]",
+            )
+            self.assertLessEqual(
+                mesh_x1, dbb[1][0] - 1.0,
+                f"{dname} shutter leaf X=[{mesh_x0:.2f},{mesh_x1:.2f}] protrudes outside wall [{dbb[0][0]},{dbb[1][0]}]",
+            )
+            self.assertAlmostEqual(oy, 0.5 * (dbb[0][1] + dbb[1][1]), delta=0.5)
+            self.assertAlmostEqual(oz - 64.0, dbb[0][2], delta=0.5)
+
+    def test_v21_door_triggers_96u_inside_and_outside_with_io(self) -> None:
+        fwd_doors = {
+            (e.get("targetname") or ""): am.entity_bbox(e)
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "func_door"
+            and "_fwd_door" in (e.get("targetname") or "")
+        }
+        matched = set()
+        for e in self.ents:
+            if (e.get("classname") or "").lower() != "trigger_multiple":
+                continue
+            conns = [
+                (k.lower(), v)
+                for c in e.get_children("connections")
+                for k, v in c.props
+            ]
+            target_door = None
+            for _, v in conns:
+                for dn in fwd_doors:
+                    if v.startswith(f"{dn},") or v.startswith(f"{dn}\x1b"):
+                        target_door = dn
+                        break
+            if not target_door:
+                continue
+            matched.add(target_door)
+            dbb = fwd_doors[target_door]
+            tbb = am.entity_bbox(e)
+            is_red = target_door.startswith("red_")
+            expected_flt = "filter_red" if is_red else "filter_blue"
+            self.assertEqual((e.get("filtername") or "").strip(), expected_flt)
+            self.assertEqual((e.get("wait") or "").strip(), "0")
+
+            if is_red:
+                inside_depth = dbb[0][0] - tbb[0][0]
+                outside_depth = tbb[1][0] - dbb[1][0]
+            else:
+                inside_depth = tbb[1][0] - dbb[1][0]
+                outside_depth = dbb[0][0] - tbb[0][0]
+
+            self.assertGreaterEqual(inside_depth, 96.0, f"{target_door} trigger inside depth {inside_depth} < 96u")
+            self.assertGreaterEqual(outside_depth, 96.0, f"{target_door} trigger outside depth {outside_depth} < 96u")
+
+            conn_keys = {k for k, _ in conns}
+            self.assertIn("onstarttouch", conn_keys, f"{target_door} trigger missing OnStartTouch")
+            self.assertIn("onstarttouchall", conn_keys, f"{target_door} trigger missing OnStartTouchAll")
+            self.assertIn("onendtouchall", conn_keys, f"{target_door} trigger missing OnEndTouchAll")
+
+        self.assertEqual(matched, set(fwd_doors.keys()), f"Only matched triggers for {matched}")
+
+    def test_v21_resupply_spawns_exit_corridors_and_zero_teleporters(self) -> None:
+        # 0 orphaned trigger_teleport or info_teleport_destination
+        teles = [
+            e for e in self.ents
+            if (e.get("classname") or "").lower() in ("trigger_teleport", "info_teleport_destination")
+        ]
+        self.assertEqual(len(teles), 0, f"Unexpected teleporter entities: {[e.get('id') for e in teles]}")
+
+        # Forward Spawn resupply lockers + func_regenerate wired cleanly
+        lockers_by_name = {
+            (e.get("targetname") or ""): tuple(float(v) for v in (e.get("origin") or "0 0 0").split())
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "prop_dynamic"
+            and "resupply_locker" in (e.get("model") or "").lower()
+            and (e.get("targetname") or "")
+        }
+        regens = {
+            (e.get("targetname") or ""): e
+            for e in self.ents
+            if (e.get("classname") or "").lower() == "func_regenerate"
+            and (e.get("targetname") or "") in ("resupply_red_fwd", "resupply_blue_fwd")
+        }
+        self.assertEqual(set(regens.keys()), {"resupply_red_fwd", "resupply_blue_fwd"})
+        for rname, rg in regens.items():
+            assoc = (rg.get("associatedmodel") or "").strip()
+            self.assertIn(assoc, lockers_by_name, f"{rname} associatedmodel '{assoc}' not found among resupply lockers")
+            rbb = am.entity_bbox(rg)
+            depth = rbb[1][0] - rbb[0][0]
+            self.assertGreaterEqual(depth, 64.0, f"{rname} trigger depth {depth} < 64u")
+
+        # All 16 RED + 16 BLU spawns: 0.0u symmetry, facing exits, >= 64u spacing, >= 96u from locker, 0 trigger overlaps
+        spawns = [e for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        red = [e for e in spawns if (e.get("TeamNum") or e.get("teamnum")) == "2"]
+        blu = [e for e in spawns if (e.get("TeamNum") or e.get("teamnum")) == "3"]
+        self.assertEqual(len(red), 16)
+        self.assertEqual(len(blu), 16)
+        self.assertAlmostEqual(self.gp["spawn_max_err"], 0.0, places=3)
+        self.assertEqual(self.gp["spawn_flagged_count"], 0)
+
+        all_pts = []
+        for sp in red:
+            self.assertEqual((sp.get("angles") or "").strip(), "0 0 0")
+            all_pts.append(tuple(float(v) for v in (sp.get("origin") or "0 0 0").split()))
+        for sp in blu:
+            self.assertEqual((sp.get("angles") or "").strip(), "0 180 0")
+            all_pts.append(tuple(float(v) for v in (sp.get("origin") or "0 0 0").split()))
+
+        fwd_lockers = [lockers_by_name["resupply_red_fwd_prop"], lockers_by_name["resupply_blue_fwd_prop"]]
+        for i, (x0, y0, z0) in enumerate(all_pts):
+            for lx, ly, _ in fwd_lockers:
+                if (x0 < 0) == (lx < 0):
+                    self.assertGreaterEqual(math.hypot(x0 - lx, y0 - ly), 96.0)
+            for j in range(i + 1, len(all_pts)):
+                x1, y1, _ = all_pts[j]
+                self.assertGreaterEqual(math.hypot(x0 - x1, y0 - y1), 64.0)
+
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn not in ("trigger_push", "trigger_teleport", "trigger_multiple", "func_regenerate"):
+                continue
+            bb = am.entity_bbox(e)
+            if not bb:
+                continue
+            for sx, sy, sz in all_pts:
+                if (bb[0][0] - 24 < sx < bb[1][0] + 24 and
+                    bb[0][1] - 24 < sy < bb[1][1] + 24 and
+                    bb[0][2] < sz + 72 and sz < bb[1][2]):
+                    self.fail(f"Spawn ({sx},{sy},{sz}) overlaps {cn} {e.get('id')} {e.get('targetname')}")
+
+        # Unobstructed >= 112u exit corridor outside Door 1 & Door 2 (X[-2560,-2448] / X[2448,2560])
+        for e in self.ents:
+            if (e.get("classname") or "").lower() != "func_detail":
+                continue
+            for s in e.get_children("solid"):
+                si = am.analyze_solid(s)
+                if not si or si.bbox_min[2] >= 447.5 or si.bbox_max[2] <= 320.5:
+                    continue
+                for (rx0, rx1, ry0, ry1) in [
+                    (-2560, -2448, -736, -560),
+                    (-2560, -2448, -336, -144),
+                    (2448, 2560, 560, 736),
+                    (2448, 2560, 144, 336),
+                ]:
+                    if (si.bbox_max[0] > rx0 + 0.5 and si.bbox_min[0] < rx1 - 0.5 and
+                        si.bbox_max[1] > ry0 + 0.5 and si.bbox_min[1] < ry1 - 0.5):
+                        self.fail(f"Solid {s.get('id')} obstructs Forward Spawn exit corridor {si.bbox_min}..{si.bbox_max}")
+
+        # Retired v14 inert pipe air-tube glass frames removed
+        retired_ids = {
+            *(str(i) for i in range(25794, 25942, 7)),
+            *(str(i) for i in range(25984, 26132, 7)),
+            *(str(i) for i in range(26202, 26350, 7)),
+        }
+        for e in self.ents:
+            if (e.get("id") or "") == "26748":
+                remaining = {s.get("id") or "" for s in e.get_children("solid")} & retired_ids
+                self.assertEqual(len(remaining), 0, f"Retired v14 pipe-tube solids still present: {remaining}")
+
+    def test_v21_single_connected_component_zero_floating_props_and_zero_areaportals(self) -> None:
+        non_gp_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(len(non_gp_crit), 0, f"Unexpected v21 structural CRITICALs: {non_gp_crit}")
+        self.assertEqual(self.qa_res["areaportal_count"], 0)
+        self.assertEqual(len(self.gp["io_issues"]), 0, f"IO issues: {self.gp['io_issues']}")
+        for la in [e for e in self.ents if (e.get("classname") or "").lower() == "logic_auto"]:
+            self.assertEqual((la.get("spawnflags") or "0").strip(), "0")
+
+        tool_prefixes = (
+            "TOOLS/TOOLSSKYBOX", "TOOLS/TOOLSPLAYERCLIP", "TOOLS/TOOLSCLIP",
+            "TOOLS/TOOLSTRIGGER", "TOOLS/TOOLSNODRAW", "TOOLS/TOOLSBLOCKBULLETS",
+        )
+        static_solids = []
+
+        def _collect(owner_cn: str, solid_list) -> None:
+            for s in solid_list:
+                si = am.analyze_solid(s)
+                sid = int(s.get("id") or "0")
+                bb = (*si.bbox_min, *si.bbox_max)
+                mats = [m.upper() for m in si.materials]
+                if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                    continue
+                static_solids.append((owner_cn, sid, bb))
+
+        _collect("world", self.world.get_children("solid"))
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("func_detail", "func_brush", "func_illusionary"):
+                _collect(cn, e.get_children("solid"))
+
+        def _face_contact(a, b, eps: float = 1.0) -> bool:
+            ox = min(a[3], b[3]) - max(a[0], b[0])
+            oy = min(a[4], b[4]) - max(a[1], b[1])
+            oz = min(a[5], b[5]) - max(a[2], b[2])
+            if ox < -eps or oy < -eps or oz < -eps:
+                return False
+            return sum(1 for o in (ox, oy, oz) if o > 0.5) >= 2
+
+        n = len(static_solids)
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            ai = static_solids[i][2]
+            for j in range(i + 1, n):
+                if _face_contact(ai, static_solids[j][2]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        comp_roots = {_find(i) for i in range(n)}
+        self.assertEqual(len(comp_roots), 1, f"Static solids in v21 split into {len(comp_roots)} disconnected components")
+
+        # Verify all new v21 shutter frames & doors are grounded flush on Z=320 floor
+        for e in self.ents:
+            mdl = (e.get("model") or "").lower()
+            if "door_slide_large" in mdl:
+                _, _, oz = [float(v) for v in (e.get("origin") or "0 0 0").split()]
+                self.assertAlmostEqual(oz - 64.0, 320.0, delta=2.0, msg=f"Floating shutter prop {e.get('id')} at Z={oz}")
+
+
+class TestV22MapQA(unittest.TestCase):
+    """v22 Clean v5 Rebirth: 3D Heavy-Hull Spawn->Door1/Door2->Mid CP BFS, Solidity=1 Visualizers,
+    Z>=2048 Open Skybox, <=4 Boost Pads, Trapdoor+Tesla+Packed VScript, 0 Floating & 0 CP Sightlines."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v22_path = REPO_ROOT / "src" / "koth_playtest_v22.vmf"
+        cls.v22_prt = REPO_ROOT / "build" / "koth_playtest_v22.prt"
+        cls.v22_bsp = REPO_ROOT / "build" / "koth_playtest_v22.bsp"
+        if not cls.v22_path.exists():
+            raise unittest.SkipTest("src/koth_playtest_v22.vmf not generated")
+        prt = cls.v22_prt if cls.v22_prt.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(cls.v22_path, prt_path=prt, out_report=None)
+        cls.gp = cls.qa_res["gameplay"]
+        cls.vmf = am.parse_vmf(cls.v22_path)
+        cls.world = cls.vmf.get_children("world")[0]
+        cls.ents = cls.vmf.get_children("entity")
+
+    def test_v22_heavy_hull_3d_bfs_every_spawn_out_both_doors_to_mid_cp(self) -> None:
+        """Real 3D Heavy-hull (48x48x72u) BFS proving all 16 RED + 16 BLU Forward Spawns
+        walk cleanly out BOTH Door 1 AND Door 2 all the way to Mid CP (0, 0, 320) with doors open."""
+        from collections import deque
+
+        # Collect all blocking static world + func_detail + playerclip convex solids (doors open!)
+        obstacles = []
+        for s in self.world.get_children("solid"):
+            cs = gc.parse_convex_solid(s, "world")
+            if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                obstacles.append(cs)
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn == "func_detail":
+                for s in e.get_children("solid"):
+                    cs = gc.parse_convex_solid(s, "func_detail")
+                    if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                        obstacles.append(cs)
+
+        # Restrict to playable corridor/arena bounds X[-2768,2768] Y[-1504,1504] Z[48,640]
+        arena_obs = [
+            o for o in obstacles
+            if o.bbox_max[0] > -2784 and o.bbox_min[0] < 2784
+            and o.bbox_max[1] > -1520 and o.bbox_min[1] < 1520
+            and o.bbox_max[2] > 0 and o.bbox_min[2] < 700
+        ]
+
+        # Spatial hash (256u XY buckets) for fast Heavy-hull collision queries
+        bucket_size = 256.0
+        buckets = {}
+        for o in arena_obs:
+            bx0 = int(math.floor((o.bbox_min[0] - 32.0) / bucket_size))
+            bx1 = int(math.floor((o.bbox_max[0] + 32.0) / bucket_size))
+            by0 = int(math.floor((o.bbox_min[1] - 32.0) / bucket_size))
+            by1 = int(math.floor((o.bbox_max[1] + 32.0) / bucket_size))
+            for bx in range(bx0, bx1 + 1):
+                for by in range(by0, by1 + 1):
+                    buckets.setdefault((bx, by), []).append(o)
+
+        def _heavy_clear(x: float, y: float, z: float) -> bool:
+            # Heavy hull: +-24u XY, z+2..z+72 Z
+            pmin = (x - 24.0, y - 24.0, z + 2.0)
+            pmax = (x + 24.0, y + 24.0, z + 72.0)
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            for o in cand:
+                if qa.player_intersects_convex_solid(pmin, pmax, o, eps=0.5):
+                    return False
+            return True
+
+        def _floor_z_at(x: float, y: float, ref_z: float) -> float:
+            """Return highest walkable floor Z within [ref_z - 64, ref_z + 32] supporting Heavy hull."""
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            best = -9999.0
+            for o in cand:
+                if o.bbox_min[0] - 20.0 <= x <= o.bbox_max[0] + 20.0 and o.bbox_min[1] - 20.0 <= y <= o.bbox_max[1] + 20.0:
+                    fz = o.bbox_max[2]
+                    if ref_z - 64.0 <= fz <= ref_z + 32.0 and fz > best:
+                        if _heavy_clear(x, y, fz):
+                            best = fz
+            return best
+
+        step = 32.0
+
+        def _bfs_reachable(start_xy, blocked_door_y_band=None) -> bool:
+            """3D Heavy-hull BFS on 32u grid from start_xy (at Z=320) to Mid CP (|x|<=144, |y|<=144, Z>=304)."""
+            sx = round(start_xy[0] / step) * step
+            sy = round(start_xy[1] / step) * step
+            sz = 320.0
+            if not _heavy_clear(sx, sy, sz):
+                return False
+            q = deque([(sx, sy, sz)])
+            visited = {(int(sx), int(sy), int(sz))}
+            while q:
+                cx, cy, cz = q.popleft()
+                if abs(cx) <= 144.0 and abs(cy) <= 144.0 and cz >= 304.0:
+                    return True
+                for dx, dy in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+                    nx, ny = cx + dx, cy + dy
+                    if abs(nx) > 2752.0 or abs(ny) > 1488.0:
+                        continue
+                    # Optionally block one of the two spawn doors to prove EACH door independently reaches Mid CP
+                    if blocked_door_y_band is not None:
+                        b_sign, by0, by1 = blocked_door_y_band
+                        door_x = -2568.0 if b_sign == 1 else 2568.0
+                        if abs(nx - door_x) <= 24.0 and by0 <= ny <= by1:
+                            continue
+                    nz = _floor_z_at(nx, ny, cz)
+                    if nz < 40.0:
+                        continue
+                    key = (int(nx), int(ny), int(round(nz / 16.0) * 16))
+                    if key not in visited:
+                        visited.add(key)
+                        q.append((nx, ny, nz))
+            return False
+
+        spawns = [e for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        self.assertEqual(len(spawns), 32)
+        for sp in spawns:
+            org = am.parse_vec3(sp.get("origin"))
+            self.assertIsNotNone(org)
+            team = (sp.get("TeamNum") or sp.get("teamnum") or "").strip()
+            sign = 1 if team == "2" else -1
+            # Test Door 1 open (block Door 2) AND Door 2 open (block Door 1)
+            d1_band = (sign, -752.0, -560.0) if sign == 1 else (sign, 560.0, 752.0)
+            d2_band = (sign, -336.0, -144.0) if sign == 1 else (sign, 144.0, 336.0)
+            self.assertTrue(
+                _bfs_reachable((org[0], org[1]), blocked_door_y_band=d2_band),
+                f"Spawn {sp.get('id')} (team {team}) at {org} CANNOT walk Heavy-hull out Door 1 to Mid CP!",
+            )
+            self.assertTrue(
+                _bfs_reachable((org[0], org[1]), blocked_door_y_band=d1_band),
+                f"Spawn {sp.get('id')} (team {team}) at {org} CANNOT walk Heavy-hull out Door 2 to Mid CP!",
+            )
+
+    def test_v22_visualizers_explicit_solidity_1_and_valve_shutter_doors(self) -> None:
+        visualizers = [e for e in self.ents if (e.get("classname") or "").lower() == "func_respawnroomvisualizer"]
+        self.assertEqual(len(visualizers), 4, f"Expected 4 Forward Spawn visualizers, got {len(visualizers)}")
+        for v in visualizers:
+            self.assertEqual(
+                (v.get("Solidity") or "").strip(),
+                "1",
+                f"Visualizer {v.get('id')} MUST have explicit Solidity='1' (Never Solid to teammates!)",
+            )
+            self.assertEqual((v.get("solid_to_enemies") or "").strip(), "1")
+            mats = {
+                (side.get("material") or "").upper()
+                for s in v.get_children("solid")
+                for side in s.get_children("side")
+            }
+            self.assertIn("OVERLAYS/NO_ENTRY", mats)
+
+        fwd_doors = [e for e in self.ents if (e.get("classname") or "").lower() == "func_door"]
+        self.assertEqual(len(fwd_doors), 4)
+        for fd in fwd_doors:
+            self.assertEqual((fd.get("wait") or "").strip(), "-1")
+            self.assertEqual((fd.get("dmg") or "").strip(), "0")
+            self.assertEqual((fd.get("forceclosed") or "").strip(), "0")
+            self.assertGreaterEqual(float(fd.get("speed") or "0"), 500.0)
+
+        # All 4 triggers must be >= 96u inside & >= 96u outside
+        trigs = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_multiple"]
+        self.assertEqual(len(trigs), 4)
+        for tr in trigs:
+            tbb = am.entity_bbox(tr)
+            self.assertGreaterEqual(tbb[1][0] - tbb[0][0], 208.0)
+
+    def test_v22_open_skybox_2048_zero_tall_clips_and_max_4_boost_pads(self) -> None:
+        # Skybox lid 686 >= Z=2048
+        lid_z = None
+        for s in self.world.get_children("solid"):
+            if (s.get("id") or "") == "686":
+                lid_z = am.analyze_solid(s).bbox_min[2]
+        self.assertIsNotNone(lid_z)
+        self.assertGreaterEqual(lid_z, 2048.0, f"Skybox lid 686 at Z={lid_z} < 2048")
+
+        # 0 tall non-sloped invisible playerclip walls (>= 112u)
+        tall_clips = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if si and any("PLAYERCLIP" in m.upper() or "TOOLSCLIP" in m.upper() for m in si.materials):
+                if si.size[2] >= 112.0:
+                    tall_clips.append(s.get("id"))
+        self.assertEqual(tall_clips, [], f"Found tall invisible clip walls: {tall_clips}")
+
+        # <= 4 trigger_push boost pads (4 clean Underpass -> Mid/Flank Air-Boost Pads)
+        pushes = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_push"]
+        self.assertLessEqual(len(pushes), 4, f"Expected <= 4 trigger_push boost pads, got {len(pushes)}")
+        self.assertEqual(len(pushes), 4)
+
+        # 0 Biodome / Monorail / overhead gantry clutter
+        for e in self.ents:
+            tn = (e.get("targetname") or "").lower()
+            cn = (e.get("classname") or "").lower()
+            self.assertNotIn("monorail", tn)
+            self.assertNotIn("biodome", tn)
+            self.assertNotEqual(tn, "gantry_beam")
+            self.assertNotEqual(cn, "func_tracktrain")
+
+    def test_v22_trapdoor_tesla_vscript_packed_and_zero_cp_sightlines(self) -> None:
+        tnames = {(e.get("targetname") or "").lower() for e in self.ents}
+        for req in (
+            "cp_trapdoor_west", "cp_trapdoor_east", "cp_trapdoor_nobuild",
+            "cp_trapdoor_relay", "cp_trapdoor_warn_snd",
+            "vault_tesla_hurt", "vault_tesla_fx", "vault_tesla_ambient",
+            "vault_power_core", "v22_scale_mgr",
+        ):
+            self.assertIn(req, tnames, f"Missing required v22 entity: {req}")
+
+        # Pure 7-bit ASCII VScript file
+        nut_path = REPO_ROOT / "scripts" / "v22_adaptive_scale.nut"
+        self.assertTrue(nut_path.exists())
+        raw = nut_path.read_bytes()
+        self.assertTrue(all(b < 128 for b in raw), "v22_adaptive_scale.nut must be pure 7-bit ASCII")
+
+        # Verify VScript packed inside compiled .bsp (when .bsp exists)
+        if self.v22_bsp.exists():
+            bsp_bytes = self.v22_bsp.read_bytes()
+            self.assertIn(b"v22_adaptive_scale.nut", bsp_bytes, "v22_adaptive_scale.nut not packed in koth_playtest_v22.bsp")
+
+        # Zero >= 1600u CP Sniper sightlines in human playability audit report
+        rep_path = REPO_ROOT / "reports" / "human_playability_audit_v22.md"
+        if rep_path.exists():
+            rep_txt = rep_path.read_text(encoding="utf-8")
+            self.assertIn("| Sniper Long Sightlines onto CP (`>=1600u`) | 0 | PASS |", rep_txt)
+            self.assertIn("| Spawn-Exit Sniper Exposure (`>=1400u`) | 0 | PASS |", rep_txt)
+
+    def test_v22_zero_structural_criticals_single_component_and_zero_floating(self) -> None:
+        non_gp_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(len(non_gp_crit), 0, f"Unexpected v22 structural CRITICALs: {non_gp_crit}")
+        self.assertEqual(self.qa_res["areaportal_count"], 0)
+        self.assertAlmostEqual(self.gp["spawn_max_err"], 0.0, places=3)
+        self.assertEqual(self.gp["spawn_flagged_count"], 0)
+        for la in [e for e in self.ents if (e.get("classname") or "").lower() == "logic_auto"]:
+            self.assertEqual((la.get("spawnflags") or "0").strip(), "0")
+
+        # Single connected static-solid component (0 floating static solids)
+        tool_prefixes = (
+            "TOOLS/TOOLSSKYBOX", "TOOLS/TOOLSPLAYERCLIP", "TOOLS/TOOLSCLIP",
+            "TOOLS/TOOLSTRIGGER", "TOOLS/TOOLSNODRAW", "TOOLS/TOOLSBLOCKBULLETS",
+        )
+        static_solids = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if not si:
+                continue
+            mats = [m.upper() for m in si.materials]
+            if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                continue
+            static_solids.append(("world", int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("func_detail", "func_brush", "func_illusionary"):
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if not si:
+                        continue
+                    mats = [m.upper() for m in si.materials]
+                    if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                        continue
+                    static_solids.append((cn, int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+
+        def _face_contact(a, b, eps: float = 1.0) -> bool:
+            ox = min(a[3], b[3]) - max(a[0], b[0])
+            oy = min(a[4], b[4]) - max(a[1], b[1])
+            oz = min(a[5], b[5]) - max(a[2], b[2])
+            if ox < -eps or oy < -eps or oz < -eps:
+                return False
+            return sum(1 for o in (ox, oy, oz) if o > 0.5) >= 2
+
+        n = len(static_solids)
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            ai = static_solids[i][2]
+            for j in range(i + 1, n):
+                if _face_contact(ai, static_solids[j][2]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        comp_roots = {_find(i) for i in range(n)}
+        self.assertEqual(len(comp_roots), 1, f"Static solids in v22 split into {len(comp_roots)} disconnected components")
+
+        # Verify 0 floating pickups (every item_* within 24u of floor below)
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn.startswith("item_"):
+                org = am.parse_vec3(e.get("origin"))
+                self.assertIsNotNone(org)
+                floors = [
+                    bb[5] for _, _, bb in static_solids
+                    if bb[0] - 8.0 <= org[0] <= bb[3] + 8.0
+                    and bb[1] - 8.0 <= org[1] <= bb[4] + 8.0
+                    and bb[5] <= org[2] + 2.0
+                ]
+                self.assertTrue(floors, f"Pickup {e.get('id')} at {org} has no floor underneath")
+                self.assertLessEqual(org[2] - max(floors), 24.0, f"Floating pickup {e.get('id')} at {org}")
+
+        # Verify 0 floating props (every prop_static / prop_dynamic grounded on floor below)
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("prop_static", "prop_dynamic"):
+                org = am.parse_vec3(e.get("origin"))
+                self.assertIsNotNone(org)
+                mdl = (e.get("model") or "").lower()
+                expected_base_z = org[2] - 64.0 if "door_slide_large" in mdl else org[2]
+                if "cap_point_base" in mdl:
+                    continue
+                floors = [
+                    bb[5] for _, _, bb in static_solids
+                    if bb[0] - 16.0 <= org[0] <= bb[3] + 16.0
+                    and bb[1] - 16.0 <= org[1] <= bb[4] + 16.0
+                    and bb[5] <= expected_base_z + 2.0
+                ]
+                self.assertTrue(floors, f"Prop {e.get('id')} ({mdl}) at {org} has no floor underneath")
+                self.assertLessEqual(
+                    expected_base_z - max(floors),
+                    4.0,
+                    f"Floating prop {e.get('id')} ({mdl}) at {org} (nearest floor Z={max(floors)})",
+                )
+
+    def test_v22_boost_pad_ballistic_landings_and_zero_tall_interior_monoliths(self) -> None:
+        """All 4 Underpass Air-Boost Pads must ballistically land on Z=320 Mid CP deck or Flank Bridges,
+        and zero tall Z>560 interior monoliths or asymmetric flank blocker walls may exist."""
+        # 1. Zero removed monoliths / asymmetric flank blockers
+        world_ids = {s.get("id") or "" for s in self.world.get_children("solid")}
+        for banned in ("12866", "14362", "12876", "14351", "12915", "14341"):
+            self.assertNotIn(banned, world_ids, f"Banned tall/asymmetric v5 solid {banned} still in v22")
+
+        # 2. Ballistic Heavy-hull (48x48x72u) trajectory check for all 4 trigger_push boost pads
+        solids = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if si and not any("SKYBOX" in m.upper() or "CLIP" in m.upper() for m in si.materials):
+                solids.append((si.bbox_min, si.bbox_max))
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if si and not any("CLIP" in m.upper() for m in si.materials):
+                        solids.append((si.bbox_min, si.bbox_max))
+
+        def _hits(x: float, y: float, z: float):
+            return [
+                (mn, mx) for mn, mx in solids
+                if x + 24.0 > mn[0] and x - 24.0 < mx[0]
+                and y + 24.0 > mn[1] and y - 24.0 < mx[1]
+                and z + 72.0 > mn[2] and z < mx[2]
+            ]
+
+        pushes = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_push"]
+        self.assertEqual(len(pushes), 4)
+        for p in pushes:
+            tname = (p.get("targetname") or "").lower()
+            bb = am.entity_bbox(p)
+            cx = 0.5 * (bb[0][0] + bb[1][0])
+            cy = 0.5 * (bb[0][1] + bb[1][1])
+            pdir = [float(v) for v in (p.get("pushdir") or "0 0 0").split()]
+            spd = float(p.get("speed") or "0")
+            pitch, yaw = math.radians(pdir[0]), math.radians(pdir[1])
+            vx = spd * math.cos(pitch) * math.cos(yaw)
+            vy = spd * math.cos(pitch) * math.sin(yaw)
+            vz = -spd * math.sin(pitch)
+            landed = None
+            for step in range(5, 200):
+                t = step * 0.02
+                nx = cx + vx * t
+                ny = cy + vy * t
+                nz = 66.0 + vz * t - 400.0 * t * t
+                h = _hits(nx, ny, nz)
+                if h:
+                    landed = (nx, ny, nz, h[0][1][2])
+                    break
+            self.assertIsNotNone(landed, f"Boost pad {tname} never landed on a solid surface")
+            lx, ly, lz, surf_z = landed
+            self.assertAlmostEqual(surf_z, 320.0, delta=2.0, msg=f"Boost pad {tname} landed at Z={surf_z} instead of Z=320 deck (pos={lx:.0f},{ly:.0f},{lz:.0f})")
+            if "mid" in tname:
+                self.assertTrue(abs(lx) <= 352.0 and abs(ly) <= 240.0, f"Mid boost pad {tname} missed Mid CP deck: ({lx:.0f},{ly:.0f})")
+            else:
+                self.assertTrue(abs(lx) <= 352.0 and 768.0 <= abs(ly) <= 1024.0, f"Flank boost pad {tname} missed Flank Bridge: ({lx:.0f},{ly:.0f})")
+
+
+class TestV23MapQA(unittest.TestCase):
+    """v23 Sleek Modern Sunlit Polish: Zero Chokes, Vibrant Daylight + Sky_Upward,
+    RED/BLU Architectural Trim, Glowing Boost/Trapdoor Signposting, VPK-Verified Props,
+    0 Overlaps, 0 Floating, 3D Heavy-Hull Spawn->Door1/Door2->Mid CP BFS & Packed VScript."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v23_path = REPO_ROOT / "src" / "koth_playtest_v23.vmf"
+        cls.v23_prt = REPO_ROOT / "build" / "koth_playtest_v23.prt"
+        cls.v23_bsp = REPO_ROOT / "build" / "koth_playtest_v23.bsp"
+        if not cls.v23_path.exists():
+            raise unittest.SkipTest("src/koth_playtest_v23.vmf not generated")
+        prt = cls.v23_prt if cls.v23_prt.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(cls.v23_path, prt_path=prt, out_report=None)
+        cls.gp = cls.qa_res["gameplay"]
+        cls.vmf = am.parse_vmf(cls.v23_path)
+        cls.world = cls.vmf.get_children("world")[0]
+        cls.ents = cls.vmf.get_children("entity")
+
+    def test_v23_heavy_hull_3d_bfs_every_spawn_out_both_doors_to_mid_cp(self) -> None:
+        from collections import deque
+
+        obstacles = []
+        for s in self.world.get_children("solid"):
+            cs = gc.parse_convex_solid(s, "world")
+            if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                obstacles.append(cs)
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    cs = gc.parse_convex_solid(s, "func_detail")
+                    if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                        obstacles.append(cs)
+
+        arena_obs = [
+            o for o in obstacles
+            if o.bbox_max[0] > -2784 and o.bbox_min[0] < 2784
+            and o.bbox_max[1] > -1520 and o.bbox_min[1] < 1520
+            and o.bbox_max[2] > 0 and o.bbox_min[2] < 700
+        ]
+        bucket_size = 256.0
+        buckets = {}
+        for o in arena_obs:
+            bx0 = int(math.floor((o.bbox_min[0] - 32.0) / bucket_size))
+            bx1 = int(math.floor((o.bbox_max[0] + 32.0) / bucket_size))
+            by0 = int(math.floor((o.bbox_min[1] - 32.0) / bucket_size))
+            by1 = int(math.floor((o.bbox_max[1] + 32.0) / bucket_size))
+            for bx in range(bx0, bx1 + 1):
+                for by in range(by0, by1 + 1):
+                    buckets.setdefault((bx, by), []).append(o)
+
+        def _heavy_clear(x: float, y: float, z: float) -> bool:
+            pmin = (x - 24.0, y - 24.0, z + 2.0)
+            pmax = (x + 24.0, y + 24.0, z + 72.0)
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            for o in cand:
+                if qa.player_intersects_convex_solid(pmin, pmax, o, eps=0.5):
+                    return False
+            return True
+
+        def _floor_z_at(x: float, y: float, ref_z: float) -> float:
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            best = -9999.0
+            for o in cand:
+                if o.bbox_min[0] - 20.0 <= x <= o.bbox_max[0] + 20.0 and o.bbox_min[1] - 20.0 <= y <= o.bbox_max[1] + 20.0:
+                    fz = o.bbox_max[2]
+                    if ref_z - 64.0 <= fz <= ref_z + 32.0 and fz > best:
+                        if _heavy_clear(x, y, fz):
+                            best = fz
+            return best
+
+        step = 32.0
+
+        def _bfs_reachable(start_xy, blocked_door_y_band=None) -> bool:
+            sx = round(start_xy[0] / step) * step
+            sy = round(start_xy[1] / step) * step
+            sz = 320.0
+            if not _heavy_clear(sx, sy, sz):
+                return False
+            q = deque([(sx, sy, sz)])
+            visited = {(int(sx), int(sy), int(sz))}
+            while q:
+                cx, cy, cz = q.popleft()
+                if abs(cx) <= 144.0 and abs(cy) <= 144.0 and cz >= 304.0:
+                    return True
+                for dx, dy in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+                    nx, ny = cx + dx, cy + dy
+                    if abs(nx) > 2752.0 or abs(ny) > 1488.0:
+                        continue
+                    if blocked_door_y_band is not None:
+                        b_sign, by0, by1 = blocked_door_y_band
+                        door_x = -2568.0 if b_sign == 1 else 2568.0
+                        if abs(nx - door_x) <= 24.0 and by0 <= ny <= by1:
+                            continue
+                    nz = _floor_z_at(nx, ny, cz)
+                    if nz < 40.0:
+                        continue
+                    key = (int(nx), int(ny), int(round(nz / 16.0) * 16))
+                    if key not in visited:
+                        visited.add(key)
+                        q.append((nx, ny, nz))
+            return False
+
+        spawns = [e for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        self.assertEqual(len(spawns), 32)
+        for sp in spawns:
+            org = am.parse_vec3(sp.get("origin"))
+            self.assertIsNotNone(org)
+            team = (sp.get("TeamNum") or sp.get("teamnum") or "").strip()
+            sign = 1 if team == "2" else -1
+            d1_band = (sign, -752.0, -560.0) if sign == 1 else (sign, 560.0, 752.0)
+            d2_band = (sign, -336.0, -144.0) if sign == 1 else (sign, 144.0, 336.0)
+            self.assertTrue(
+                _bfs_reachable((org[0], org[1]), blocked_door_y_band=d2_band),
+                f"v23 Spawn {sp.get('id')} (team {team}) at {org} CANNOT walk Heavy-hull out Door 1 to Mid CP!",
+            )
+            self.assertTrue(
+                _bfs_reachable((org[0], org[1]), blocked_door_y_band=d1_band),
+                f"v23 Spawn {sp.get('id')} (team {team}) at {org} CANNOT walk Heavy-hull out Door 2 to Mid CP!",
+            )
+
+    def test_v23_visualizers_solidity_1_valve_shutters_open_skybox_and_boost_pads(self) -> None:
+        visualizers = [e for e in self.ents if (e.get("classname") or "").lower() == "func_respawnroomvisualizer"]
+        self.assertEqual(len(visualizers), 4)
+        for v in visualizers:
+            self.assertEqual((v.get("Solidity") or "").strip(), "1")
+            self.assertEqual((v.get("solid_to_enemies") or "").strip(), "1")
+            mats = {(side.get("material") or "").upper() for s in v.get_children("solid") for side in s.get_children("side")}
+            self.assertIn("OVERLAYS/NO_ENTRY", mats)
+
+        fwd_doors = [e for e in self.ents if (e.get("classname") or "").lower() == "func_door"]
+        self.assertEqual(len(fwd_doors), 4)
+        for fd in fwd_doors:
+            self.assertEqual((fd.get("wait") or "").strip(), "-1")
+            self.assertEqual((fd.get("dmg") or "").strip(), "0")
+            self.assertEqual((fd.get("forceclosed") or "").strip(), "0")
+            self.assertGreaterEqual(float(fd.get("speed") or "0"), 500.0)
+
+        trigs = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_multiple"]
+        self.assertEqual(len(trigs), 4)
+        for tr in trigs:
+            tbb = am.entity_bbox(tr)
+            self.assertGreaterEqual(tbb[1][0] - tbb[0][0], 208.0)
+
+        lid_z = None
+        for s in self.world.get_children("solid"):
+            if (s.get("id") or "") == "686":
+                lid_z = am.analyze_solid(s).bbox_min[2]
+        self.assertIsNotNone(lid_z)
+        self.assertGreaterEqual(lid_z, 2048.0)
+
+        tall_clips = [
+            s.get("id") for s in self.world.get_children("solid")
+            if (si := am.analyze_solid(s))
+            and any("PLAYERCLIP" in m.upper() or "TOOLSCLIP" in m.upper() for m in si.materials)
+            and si.size[2] >= 112.0
+        ]
+        self.assertEqual(tall_clips, [])
+
+        pushes = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_push"]
+        self.assertEqual(len(pushes), 4)
+
+    def test_v23_trapdoor_tesla_vscript_packed_zero_chokes_and_zero_sightlines(self) -> None:
+        tnames = {(e.get("targetname") or "").lower() for e in self.ents}
+        for req in (
+            "cp_trapdoor_west", "cp_trapdoor_east", "cp_trapdoor_nobuild",
+            "cp_trapdoor_relay", "cp_trapdoor_warn_snd",
+            "vault_tesla_hurt", "vault_tesla_fx", "vault_tesla_ambient",
+            "vault_power_core", "v22_scale_mgr",
+        ):
+            self.assertIn(req, tnames, f"Missing required v23 entity: {req}")
+
+        nut_path = REPO_ROOT / "scripts" / "v22_adaptive_scale.nut"
+        self.assertTrue(nut_path.exists())
+        self.assertTrue(all(b < 128 for b in nut_path.read_bytes()))
+        if self.v23_bsp.exists():
+            self.assertIn(b"v22_adaptive_scale.nut", self.v23_bsp.read_bytes(), "v22_adaptive_scale.nut not packed in koth_playtest_v23.bsp")
+
+        rep_path = REPO_ROOT / "reports" / "human_playability_audit_v23.md"
+        if rep_path.exists():
+            rep_txt = rep_path.read_text(encoding="utf-8")
+            self.assertIn("| Narrow Choke Corridors (`<128u` wide) | 0 clusters (0 tiles) | PASS |", rep_txt)
+            self.assertIn("| Sniper Long Sightlines onto CP (`>=1600u`) | 0 | PASS |", rep_txt)
+            self.assertIn("| Spawn-Exit Sniper Exposure (`>=1400u`) | 0 | PASS |", rep_txt)
+            self.assertIn("| Elevated Buildable Sentry Perches Overlooking CP (`<=1100u`) | 0 clusters (0 tiles) | PASS |", rep_txt)
+
+    def test_v23_zero_structural_criticals_single_component_zero_floating_and_zero_overlaps(self) -> None:
+        non_gp_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(len(non_gp_crit), 0, f"Unexpected v23 structural CRITICALs: {non_gp_crit}")
+        self.assertEqual(self.qa_res["areaportal_count"], 0)
+        self.assertAlmostEqual(self.gp["spawn_max_err"], 0.0, places=3)
+        self.assertEqual(self.gp["spawn_flagged_count"], 0)
+        for la in [e for e in self.ents if (e.get("classname") or "").lower() == "logic_auto"]:
+            self.assertEqual((la.get("spawnflags") or "0").strip(), "0")
+
+        tool_prefixes = (
+            "TOOLS/TOOLSSKYBOX", "TOOLS/TOOLSPLAYERCLIP", "TOOLS/TOOLSCLIP",
+            "TOOLS/TOOLSTRIGGER", "TOOLS/TOOLSNODRAW", "TOOLS/TOOLSBLOCKBULLETS",
+        )
+        static_solids = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if not si:
+                continue
+            mats = [m.upper() for m in si.materials]
+            if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                continue
+            static_solids.append(("world", int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("func_detail", "func_brush", "func_illusionary"):
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if not si:
+                        continue
+                    mats = [m.upper() for m in si.materials]
+                    if all(any(m.startswith(p) for p in tool_prefixes) or "WATER" in m for m in mats):
+                        continue
+                    static_solids.append((cn, int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+
+        def _face_contact(a, b, eps: float = 1.0) -> bool:
+            ox = min(a[3], b[3]) - max(a[0], b[0])
+            oy = min(a[4], b[4]) - max(a[1], b[1])
+            oz = min(a[5], b[5]) - max(a[2], b[2])
+            if ox < -eps or oy < -eps or oz < -eps:
+                return False
+            return sum(1 for o in (ox, oy, oz) if o > 0.5) >= 2
+
+        n = len(static_solids)
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            ai = static_solids[i][2]
+            for j in range(i + 1, n):
+                if _face_contact(ai, static_solids[j][2]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        comp_roots = {_find(i) for i in range(n)}
+        self.assertEqual(len(comp_roots), 1, f"Static solids in v23 split into {len(comp_roots)} disconnected components")
+
+        # Zero overlaps between newly added v23 brushes and v22 solids
+        v22_path = REPO_ROOT / "src" / "koth_playtest_v22.vmf"
+        if v22_path.exists():
+            import build_v5 as b5
+            v22_max_id = b5.max_id_in_tree(am.parse_vmf(v22_path))
+            old_solids = [x for x in static_solids if x[1] <= v22_max_id]
+            new_solids = [x for x in static_solids if x[1] > v22_max_id]
+            overlaps = []
+            for _, nid, nb in new_solids:
+                for _, oid, ob in old_solids:
+                    ox = min(nb[3], ob[3]) - max(nb[0], ob[0])
+                    oy = min(nb[4], ob[4]) - max(nb[1], ob[1])
+                    oz = min(nb[5], ob[5]) - max(nb[2], ob[2])
+                    if ox > 1.0 and oy > 1.0 and oz > 1.0:
+                        overlaps.append((nid, oid))
+            self.assertEqual(overlaps, [], f"New v23 brushes overlap v22 solids: {overlaps}")
+
+        # Zero floating pickups
+        for e in self.ents:
+            if (e.get("classname") or "").lower().startswith("item_"):
+                org = am.parse_vec3(e.get("origin"))
+                self.assertIsNotNone(org)
+                floors = [
+                    bb[5] for _, _, bb in static_solids
+                    if bb[0] - 8.0 <= org[0] <= bb[3] + 8.0
+                    and bb[1] - 8.0 <= org[1] <= bb[4] + 8.0
+                    and bb[5] <= org[2] + 2.0
+                ]
+                self.assertTrue(floors, f"Pickup {e.get('id')} at {org} has no floor underneath")
+                self.assertLessEqual(org[2] - max(floors), 24.0, f"Floating pickup {e.get('id')} at {org}")
+
+        # Zero floating props (floor-mounted OR ceiling-mounted fixtures flush on ceiling!)
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("prop_static", "prop_dynamic"):
+                org = am.parse_vec3(e.get("origin"))
+                self.assertIsNotNone(org)
+                mdl = (e.get("model") or "").lower()
+                if "cap_point_base" in mdl:
+                    continue
+                if "light_fluorescent_basement" in mdl:
+                    ceilings = [
+                        bb[2] for _, _, bb in static_solids
+                        if bb[0] - 16.0 <= org[0] <= bb[3] + 16.0
+                        and bb[1] - 16.0 <= org[1] <= bb[4] + 16.0
+                        and bb[2] >= org[2] - 2.0
+                    ]
+                    self.assertTrue(ceilings, f"Ceiling fixture {e.get('id')} at {org} has no ceiling above")
+                    self.assertLessEqual(min(ceilings) - org[2], 4.0, f"Floating ceiling fixture {e.get('id')} at {org}")
+                    continue
+                expected_base_z = org[2] - 64.0 if "door_slide_large" in mdl else org[2]
+                floors = [
+                    bb[5] for _, _, bb in static_solids
+                    if bb[0] - 16.0 <= org[0] <= bb[3] + 16.0
+                    and bb[1] - 16.0 <= org[1] <= bb[4] + 16.0
+                    and bb[5] <= expected_base_z + 2.0
+                ]
+                self.assertTrue(floors, f"Prop {e.get('id')} ({mdl}) at {org} has no floor underneath")
+                self.assertLessEqual(expected_base_z - max(floors), 4.0, f"Floating prop {e.get('id')} ({mdl}) at {org}")
+
+    def test_v23_boost_pad_ballistics_sunlit_sky_and_modern_signposting(self) -> None:
+        # Vibrant sunlit skybox + generous cubemaps
+        self.assertEqual((self.world.get("skyname") or "").strip(), "sky_upward")
+        cubemaps = [e for e in self.ents if (e.get("classname") or "").lower() == "env_cubemap"]
+        self.assertGreaterEqual(len(cubemaps), 20)
+
+        # Glowing cyan boost pad frames & chrome CP trapdoor collar present
+        all_mats = set()
+        for s in self.world.get_children("solid"):
+            for side in s.get_children("side"):
+                all_mats.add((side.get("material") or "").upper())
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    for side in s.get_children("side"):
+                        all_mats.add((side.get("material") or "").upper())
+        self.assertIn("LIGHTS/BLUE001", all_mats)
+        self.assertIn("METAL/METALCHROME001", all_mats)
+
+        # Ballistic Heavy-hull trajectory check for all 4 Underpass Air-Boost Pads
+        solids = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if si and not any("SKYBOX" in m.upper() or "CLIP" in m.upper() for m in si.materials):
+                solids.append((si.bbox_min, si.bbox_max))
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if si and not any("CLIP" in m.upper() for m in si.materials):
+                        solids.append((si.bbox_min, si.bbox_max))
+
+        def _hits(x: float, y: float, z: float):
+            return [
+                (mn, mx) for mn, mx in solids
+                if x + 24.0 > mn[0] and x - 24.0 < mx[0]
+                and y + 24.0 > mn[1] and y - 24.0 < mx[1]
+                and z + 72.0 > mn[2] and z < mx[2]
+            ]
+
+        pushes = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_push"]
+        self.assertEqual(len(pushes), 4)
+        for p in pushes:
+            tname = (p.get("targetname") or "").lower()
+            bb = am.entity_bbox(p)
+            cx = 0.5 * (bb[0][0] + bb[1][0])
+            cy = 0.5 * (bb[0][1] + bb[1][1])
+            pdir = [float(v) for v in (p.get("pushdir") or "0 0 0").split()]
+            spd = float(p.get("speed") or "0")
+            pitch, yaw = math.radians(pdir[0]), math.radians(pdir[1])
+            vx = spd * math.cos(pitch) * math.cos(yaw)
+            vy = spd * math.cos(pitch) * math.sin(yaw)
+            vz = -spd * math.sin(pitch)
+            landed = None
+            for step in range(5, 200):
+                t = step * 0.02
+                nx = cx + vx * t
+                ny = cy + vy * t
+                nz = 66.0 + vz * t - 400.0 * t * t
+                h = _hits(nx, ny, nz)
+                if h:
+                    landed = (nx, ny, nz, h[0][1][2])
+                    break
+            self.assertIsNotNone(landed, f"Boost pad {tname} never landed on a solid surface")
+            lx, ly, lz, surf_z = landed
+            self.assertAlmostEqual(surf_z, 320.0, delta=2.0, msg=f"Boost pad {tname} landed at Z={surf_z}")
+            if "mid" in tname:
+                self.assertTrue(abs(lx) <= 352.0 and abs(ly) <= 240.0)
+            else:
+                self.assertTrue(abs(lx) <= 352.0 and 768.0 <= abs(ly) <= 1024.0)
+
+    def test_v23_new_props_zero_wall_penetration_and_shutter_open_travel_clearance(self) -> None:
+        """Guard against oversized/misaligned v23 props clipping walls & trim blocking open shutter travel."""
+        import struct
+        import build_v5 as b5
+
+        v22_path = REPO_ROOT / "src" / "koth_playtest_v22.vmf"
+        vpk_dir = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\tf2_misc_dir.vpk")
+        if not v22_path.exists() or not vpk_dir.exists():
+            self.skipTest("v22 VMF or TF2 VPK not available")
+
+        v22_max_id = b5.max_id_in_tree(am.parse_vmf(v22_path))
+
+        # Index .mdl entries in tf2_misc_dir.vpk
+        data = vpk_dir.read_bytes()
+        pos = 28
+        vpk_idx = {}
+
+        def _read_cstr(buf: bytes, p: int):
+            end = buf.index(0, p)
+            return buf[p:end].decode("ascii", errors="replace"), end + 1
+
+        while pos < len(data):
+            ext, pos = _read_cstr(data, pos)
+            if not ext:
+                break
+            while True:
+                path, pos = _read_cstr(data, pos)
+                if not path:
+                    break
+                while True:
+                    fn, pos = _read_cstr(data, pos)
+                    if not fn:
+                        break
+                    _crc, pl, ai, eo, el, _term = struct.unpack_from("<IHHIHH", data, pos)
+                    pos += 18 + pl
+                    if ext == "mdl":
+                        vpk_idx[f"{path}/{fn}.{ext}".lower()] = (ai, eo, el, pl)
+
+        hull_cache = {}
+
+        def _get_hull(model_path: str):
+            k = model_path.replace("\\", "/").lower()
+            if k in hull_cache:
+                return hull_cache[k]
+            ai, eo, _el, _pl = vpk_idx[k]
+            with (vpk_dir.parent / f"tf2_misc_{ai:03d}.vpk").open("rb") as f:
+                f.seek(eo)
+                hdr = f.read(160)
+            res = (struct.unpack_from("<3f", hdr, 104), struct.unpack_from("<3f", hdr, 116))
+            hull_cache[k] = res
+            return res
+
+        def _rot_bbox(orig, ang, hmin, hmax):
+            p, y, r = [math.radians(a) for a in ang]
+            cp, sp = math.cos(p), math.sin(p)
+            cy, sy = math.cos(y), math.sin(y)
+            cr, sr = math.cos(r), math.sin(r)
+            xs, ys, zs = [], [], []
+            for vx in (hmin[0], hmax[0]):
+                for vy in (hmin[1], hmax[1]):
+                    for vz in (hmin[2], hmax[2]):
+                        y1 = vy * cr - vz * sr
+                        z1 = vy * sr + vz * cr
+                        x1 = vx
+                        x2 = x1 * cp + z1 * sp
+                        z2 = -x1 * sp + z1 * cp
+                        y2 = y1
+                        xs.append(x2 * cy - y2 * sy + orig[0])
+                        ys.append(x2 * sy + y2 * cy + orig[1])
+                        zs.append(z2 + orig[2])
+            return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+
+        solids = []
+        new_trim = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if si and not any("SKYBOX" in m.upper() or "CLIP" in m.upper() for m in si.materials):
+                solids.append(("world", int(s.get("id") or 0), si.bbox_min, si.bbox_max))
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if si and not any("CLIP" in m.upper() for m in si.materials):
+                        sid = int(s.get("id") or 0)
+                        solids.append(("func_detail", sid, si.bbox_min, si.bbox_max))
+                        if sid > v22_max_id:
+                            new_trim.append(("func_detail", sid, si.bbox_min, si.bbox_max))
+
+        # 1. All new v23 props have 0 wall/brush penetration (>2.0u on all 3 axes)
+        prop_overlaps = []
+        new_point_ents = []
+        for e in self.ents:
+            eid = int(e.get("id") or 0)
+            if eid <= v22_max_id:
+                continue
+            cn = (e.get("classname") or "").lower()
+            if cn != "func_detail":
+                new_point_ents.append(e)
+            if not cn.startswith("prop_"):
+                continue
+            mdl = e.get("model") or ""
+            orig = am.parse_vec3(e.get("origin"))
+            ang = am.parse_vec3(e.get("angles")) or (0.0, 0.0, 0.0)
+            hmin, hmax = _get_hull(mdl)
+            bb = _rot_bbox(orig, ang, hmin, hmax)
+            for scn, sid, smn, smx in solids:
+                ox = min(bb[3], smx[0]) - max(bb[0], smn[0])
+                oy = min(bb[4], smx[1]) - max(bb[1], smn[1])
+                oz = min(bb[5], smx[2]) - max(bb[2], smn[2])
+                if ox > 2.0 and oy > 2.0 and oz > 2.0:
+                    prop_overlaps.append((eid, mdl, f"{scn}:{sid}", round(ox, 1), round(oy, 1), round(oz, 1)))
+        self.assertEqual(prop_overlaps, [], f"v23 props penetrate brushes (>2u): {prop_overlaps}")
+
+        # 2. All 4 Forward Spawn shutter doors clear all v23 trim in BOTH closed (Z+0) and open (Z+128) states
+        shutter_overlaps = []
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "prop_dynamic" and "door_slide_large_door" in (e.get("model") or "").lower():
+                orig = am.parse_vec3(e.get("origin"))
+                ang = am.parse_vec3(e.get("angles")) or (0.0, 0.0, 0.0)
+                hmin, hmax = _get_hull(e.get("model") or "")
+                for dz in (0.0, 128.0):
+                    bb = _rot_bbox((orig[0], orig[1], orig[2] + dz), ang, hmin, hmax)
+                    for _scn, sid, smn, smx in new_trim:
+                        ox = min(bb[3], smx[0]) - max(bb[0], smn[0])
+                        oy = min(bb[4], smx[1]) - max(bb[1], smn[1])
+                        oz = min(bb[5], smx[2]) - max(bb[2], smn[2])
+                        if ox > 1.0 and oy > 1.0 and oz > 1.0:
+                            shutter_overlaps.append((e.get("id"), dz, sid, round(ox, 1), round(oy, 1), round(oz, 1)))
+        self.assertEqual(shutter_overlaps, [], f"Forward Spawn shutters clip v23 trim: {shutter_overlaps}")
+
+        # 3. 0.0u 180-deg rotational symmetry across all new v23 point entities (props, lights, cubemaps)
+        for e in new_point_ents:
+            cn = (e.get("classname") or "").lower()
+            org = am.parse_vec3(e.get("origin"))
+            if not org:
+                continue
+            torg = (-org[0], -org[1], org[2])
+            best = min(
+                (
+                    max(abs(torg[i] - o2[i]) for i in range(3))
+                    for e2 in new_point_ents
+                    if (e2.get("classname") or "").lower() == cn and (o2 := am.parse_vec3(e2.get("origin"))) is not None
+                ),
+                default=99999.0,
+            )
+            self.assertLessEqual(best, 0.1, f"Asymmetric v23 entity {e.get('id')} ({cn}) at {org} (err={best:.2f}u)")
+
+
+class TestV24MapQA(unittest.TestCase):
+    """v24 Competitive KOTH Benchmark Polish (17-Map REA Study P0/P1 Upgrades):
+    Tier-1 Upper-Plane Pickup Economy (>=60% Z>=304), 512x448 Cap Zone (area_time_to_cap=4)
+    + Fallback & VScript Respawn Waves, 3rd Orthogonal Valve Shutter Exit + 2nd Resupply Locker
+    per Spawn, Upper-Deck Sightline Breaks (<1600u CP rays), 6 Observer Cameras, 26 VPK-Verified
+    Overlays, 3D Heavy-Hull BFS out ALL 3 Doors per Spawn, 0 Floating & 0 Wall Penetrations."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v24_path = REPO_ROOT / "src" / "koth_playtest_v24.vmf"
+        cls.v24_prt = REPO_ROOT / "build" / "koth_playtest_v24.prt"
+        cls.v24_bsp = REPO_ROOT / "build" / "koth_playtest_v24.bsp"
+        if not cls.v24_path.exists():
+            raise unittest.SkipTest("src/koth_playtest_v24.vmf not generated")
+        prt = cls.v24_prt if cls.v24_prt.exists() else None
+        cls.qa_res = qa.audit_vmf_qa(cls.v24_path, prt_path=prt, out_report=None)
+        cls.gp = cls.qa_res["gameplay"]
+        cls.vmf = am.parse_vmf(cls.v24_path)
+        cls.world = cls.vmf.get_children("world")[0]
+        cls.ents = cls.vmf.get_children("entity")
+
+    def test_v24_heavy_hull_3d_bfs_every_spawn_out_all_3_doors_to_mid_cp(self) -> None:
+        from collections import deque
+
+        obstacles = []
+        for s in self.world.get_children("solid"):
+            cs = gc.parse_convex_solid(s, "world")
+            if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                obstacles.append(cs)
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    cs = gc.parse_convex_solid(s, "func_detail")
+                    if cs and not cs.is_skybox and not any("TOOLSTRIGGER" in m.upper() or "WATER" in m.upper() for m in cs.materials):
+                        obstacles.append(cs)
+
+        arena_obs = [
+            o for o in obstacles
+            if o.bbox_max[0] > -2784 and o.bbox_min[0] < 2784
+            and o.bbox_max[1] > -1520 and o.bbox_min[1] < 1520
+            and o.bbox_max[2] > 0 and o.bbox_min[2] < 700
+        ]
+        bucket_size = 256.0
+        buckets = {}
+        for o in arena_obs:
+            bx0 = int(math.floor((o.bbox_min[0] - 32.0) / bucket_size))
+            bx1 = int(math.floor((o.bbox_max[0] + 32.0) / bucket_size))
+            by0 = int(math.floor((o.bbox_min[1] - 32.0) / bucket_size))
+            by1 = int(math.floor((o.bbox_max[1] + 32.0) / bucket_size))
+            for bx in range(bx0, bx1 + 1):
+                for by in range(by0, by1 + 1):
+                    buckets.setdefault((bx, by), []).append(o)
+
+        def _heavy_clear(x: float, y: float, z: float) -> bool:
+            pmin = (x - 24.0, y - 24.0, z + 2.0)
+            pmax = (x + 24.0, y + 24.0, z + 72.0)
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            for o in cand:
+                if qa.player_intersects_convex_solid(pmin, pmax, o, eps=0.5):
+                    return False
+            return True
+
+        def _floor_z_at(x: float, y: float, ref_z: float) -> float:
+            cand = buckets.get((int(math.floor(x / bucket_size)), int(math.floor(y / bucket_size))), ())
+            best = -9999.0
+            for o in cand:
+                if o.bbox_min[0] - 20.0 <= x <= o.bbox_max[0] + 20.0 and o.bbox_min[1] - 20.0 <= y <= o.bbox_max[1] + 20.0:
+                    fz = o.bbox_max[2]
+                    if ref_z - 64.0 <= fz <= ref_z + 32.0 and fz > best:
+                        if _heavy_clear(x, y, fz):
+                            best = fz
+            return best
+
+        step = 32.0
+
+        def _bfs_reachable(start_xy, blocked_gates) -> bool:
+            """blocked_gates: list of (x0, x1, y0, y1) rectangles that cannot be crossed."""
+            sx = round(start_xy[0] / step) * step
+            sy = round(start_xy[1] / step) * step
+            sz = 320.0
+            if not _heavy_clear(sx, sy, sz):
+                return False
+            q = deque([(sx, sy, sz)])
+            visited = {(int(sx), int(sy), int(sz))}
+            while q:
+                cx, cy, cz = q.popleft()
+                if abs(cx) <= 144.0 and abs(cy) <= 144.0 and cz >= 304.0:
+                    return True
+                for dx, dy in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+                    nx, ny = cx + dx, cy + dy
+                    if abs(nx) > 2752.0 or abs(ny) > 1488.0:
+                        continue
+                    blocked = False
+                    for gx0, gx1, gy0, gy1 in blocked_gates:
+                        if gx0 <= nx <= gx1 and gy0 <= ny <= gy1:
+                            blocked = True
+                            break
+                    if blocked:
+                        continue
+                    nz = _floor_z_at(nx, ny, cz)
+                    if nz < 40.0:
+                        continue
+                    key = (int(nx), int(ny), int(round(nz / 16.0) * 16))
+                    if key not in visited:
+                        visited.add(key)
+                        q.append((nx, ny, nz))
+            return False
+
+        spawns = [e for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        self.assertEqual(len(spawns), 32)
+        for sp in spawns:
+            org = am.parse_vec3(sp.get("origin"))
+            self.assertIsNotNone(org)
+            team = (sp.get("TeamNum") or sp.get("teamnum") or "").strip()
+            if team == "2":
+                g1 = (-2592.0, -2544.0, -752.0, -560.0)
+                g2 = (-2592.0, -2544.0, -336.0, -144.0)
+                g3 = (-2768.0, -2576.0, -16.0, 32.0)
+            else:
+                g1 = (2544.0, 2592.0, 560.0, 752.0)
+                g2 = (2544.0, 2592.0, 144.0, 336.0)
+                g3 = (2576.0, 2768.0, -32.0, 16.0)
+            for door_idx, blk in [(1, [g2, g3]), (2, [g1, g3]), (3, [g1, g2])]:
+                self.assertTrue(
+                    _bfs_reachable((org[0], org[1]), blk),
+                    f"v24 Spawn {sp.get('id')} (team {team}) at {org} CANNOT walk Heavy-hull out Door {door_idx} to Mid CP!",
+                )
+
+    def test_v24_pickup_economy_upper_plane_ratio_symmetry_and_zero_floating(self) -> None:
+        hps = []
+        ammos = []
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn.startswith("item_healthkit_"):
+                hps.append((cn, am.parse_vec3(e.get("origin")), e.get("id")))
+            elif cn.startswith("item_ammopack_"):
+                ammos.append((cn, am.parse_vec3(e.get("origin")), e.get("id")))
+
+        self.assertGreaterEqual(len(hps), 8)
+        self.assertLessEqual(len(hps), 11)
+        self.assertGreaterEqual(len(ammos), 8)
+        self.assertLessEqual(len(ammos), 10)
+        self.assertEqual([x for x in hps + ammos if x[0].endswith("_full")], [], "No full packs allowed in v24 comp economy")
+
+        hp_upper = sum(1 for _, org, _ in hps if org and org[2] >= 304.0)
+        ammo_upper = sum(1 for _, org, _ in ammos if org and org[2] >= 304.0)
+        self.assertGreaterEqual(hp_upper / len(hps), 0.60, f"HP upper ratio {hp_upper}/{len(hps)} < 60%")
+        self.assertGreaterEqual(ammo_upper / len(ammos), 0.60, f"Ammo upper ratio {ammo_upper}/{len(ammos)} < 60%")
+        self.assertEqual(self.gp["pickup_flagged_count"], 0)
+        self.assertIn("0 unmatched", self.gp["report_text"])
+
+    def test_v24_capture_zone_512x448_cap_time_4_fallback_io_and_cp_floor_fix(self) -> None:
+        caps = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_capture_area"]
+        self.assertEqual(len(caps), 1)
+        cap = caps[0]
+        self.assertEqual((cap.get("area_time_to_cap") or "").strip(), "4")
+        bb = am.entity_bbox(cap)
+        self.assertIsNotNone(bb)
+        self.assertAlmostEqual(bb[1][0] - bb[0][0], 512.0, delta=0.5)
+        self.assertAlmostEqual(bb[1][1] - bb[0][1], 448.0, delta=0.5)
+        self.assertAlmostEqual(bb[0][2], 304.0, delta=0.5)
+        self.assertAlmostEqual(bb[1][2], 496.0, delta=0.5)
+
+        conns = [(c.output.lower(), c.target.lower(), c.input_name.lower(), c.param, float(c.delay or 0.0)) for c in gc.parse_connections(cap)]
+        self.assertIn(("oncapteam1", "koth_gamerules", "setredteamrespawnwavetime", "8", 0.0), conns)
+        self.assertIn(("oncapteam1", "koth_gamerules", "setblueteamrespawnwavetime", "4", 0.0), conns)
+        self.assertIn(("oncapteam2", "koth_gamerules", "setblueteamrespawnwavetime", "8", 0.0), conns)
+        self.assertIn(("oncapteam2", "koth_gamerules", "setredteamrespawnwavetime", "4", 0.0), conns)
+        self.assertIn(("oncapteam1", "v22_scale_mgr", "runscriptcode", "OnCapTeam1()", 0.05), conns)
+        self.assertIn(("oncapteam2", "v22_scale_mgr", "runscriptcode", "OnCapTeam2()", 0.05), conns)
+
+        # Verify gameplay_check.py CP-floor bug fix (uses 304 -> 1744u clearance, not 64 -> 1984u!)
+        self.assertAlmostEqual(self.gp["cp_ceiling_clearance"], 1744.0, delta=1.0)
+        self.assertIn("CP floor `Z=304`", self.gp["report_text"])
+        # Verify upper CP deck 360-deg eye-level rays at Z=368 and Z=384 are < 1,600u!
+        solids = []
+        for s in self.world.get_children("solid"):
+            cs = gc.parse_convex_solid(s, "world")
+            if cs and not cs.is_skybox and not cs.is_non_vis_tool:
+                solids.append(cs)
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    cs = gc.parse_convex_solid(s, "func_detail")
+                    if cs and not cs.is_skybox and not cs.is_non_vis_tool:
+                        solids.append(cs)
+        for eye_z in (368.0, 384.0):
+            max_d = max(
+                gc.cast_ray((0.0, 0.0, eye_z), (math.cos(math.radians(a)), math.sin(math.radians(a)), 0.0), solids, 6000.0)[0]
+                for a in range(360)
+            )
+            self.assertLess(max_d, 1600.0, f"Upper CP (Z={eye_z}) max sightline {max_d:.0f}u >= 1600u")
+
+    def test_v24_observers_overlays_6_shutters_4_lockers_and_spawn_clearance(self) -> None:
+        obs = [e for e in self.ents if (e.get("classname") or "").lower() == "info_observer_point"]
+        self.assertGreaterEqual(len(obs), 6)
+        self.assertGreaterEqual(sum(1 for o in obs if (o.get("defaultwelcome") or "0") == "1"), 1)
+
+        # Verify every info_observer_point has >= 32u wall clearance and >= 400u unobstructed LOS
+        obs_solids = []
+        for s in self.world.get_children("solid"):
+            cs = gc.parse_convex_solid(s, "world")
+            if cs and not cs.is_skybox and not cs.is_non_vis_tool:
+                obs_solids.append(cs)
+        for e in self.ents:
+            if (e.get("classname") or "").lower() in ("func_detail", "func_brush", "func_door"):
+                for s in e.get_children("solid"):
+                    cs = gc.parse_convex_solid(s, "func_detail")
+                    if cs and not cs.is_skybox and not cs.is_non_vis_tool:
+                        obs_solids.append(cs)
+        for o in obs:
+            oorg = am.parse_vec3(o.get("origin"))
+            self.assertIsNotNone(oorg)
+            min_clr = min(
+                math.sqrt(
+                    max(cs.bbox_min[0] - oorg[0], 0.0, oorg[0] - cs.bbox_max[0]) ** 2
+                    + max(cs.bbox_min[1] - oorg[1], 0.0, oorg[1] - cs.bbox_max[1]) ** 2
+                    + max(cs.bbox_min[2] - oorg[2], 0.0, oorg[2] - cs.bbox_max[2]) ** 2
+                )
+                for cs in obs_solids
+            )
+            self.assertGreaterEqual(min_clr, 32.0, f"info_observer_point {o.get('id')} at {oorg} too close to solid ({min_clr:.1f}u)")
+            ang = [float(v) for v in (o.get("angles") or "0 0 0").split()]
+            pitch, yaw = math.radians(ang[0]), math.radians(ang[1])
+            fdir = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), -math.sin(pitch))
+            hit_d = gc.cast_ray(oorg, fdir, obs_solids, 3000.0)[0]
+            self.assertGreaterEqual(hit_d, 400.0, f"info_observer_point {o.get('id')} at {oorg} obstructed at {hit_d:.0f}u")
+
+        overlays = [e for e in self.ents if (e.get("classname") or "").lower() == "info_overlay"]
+        self.assertGreaterEqual(len(overlays), 20)
+        all_side_ids = set()
+        for s in self.world.get_children("solid"):
+            for side in s.get_children("side"):
+                all_side_ids.add(side.get("id") or "")
+        for e in self.ents:
+            if (e.get("classname") or "").lower() == "func_detail":
+                for s in e.get_children("solid"):
+                    for side in s.get_children("side"):
+                        all_side_ids.add(side.get("id") or "")
+        for ov in overlays:
+            sids = (ov.get("sides") or "").split()
+            self.assertTrue(sids, f"info_overlay {ov.get('id')} has empty sides")
+            for sid in sids:
+                self.assertIn(sid, all_side_ids, f"info_overlay {ov.get('id')} references missing side {sid}")
+            # Guard against upside-down vertical overlays in Source doverlay_t
+            bn = am.parse_vec3(ov.get("BasisNormal"))
+            bu = am.parse_vec3(ov.get("BasisU"))
+            if bn and bu and abs(bn[2]) < 0.1:
+                cross_z = bn[0] * bu[1] - bn[1] * bu[0]
+                if cross_z > 0.5:
+                    self.assertEqual((ov.get("StartV") or "").strip(), "1", f"Overlay {ov.get('id')} ({ov.get('material')}) upside-down (StartV!=1)")
+                    self.assertEqual((ov.get("EndV") or "").strip(), "0", f"Overlay {ov.get('id')} ({ov.get('material')}) upside-down (EndV!=0)")
+
+        # 6 real Valve shutters, 6 Solidity=1 visualizers, 6 deep trigger_multiples
+        doors = [e for e in self.ents if (e.get("classname") or "").lower() == "func_door"]
+        self.assertEqual(len(doors), 6)
+        for fd in doors:
+            self.assertEqual((fd.get("wait") or "").strip(), "-1")
+            self.assertEqual((fd.get("dmg") or "").strip(), "0")
+            self.assertEqual((fd.get("forceclosed") or "").strip(), "0")
+        vis = [e for e in self.ents if (e.get("classname") or "").lower() == "func_respawnroomvisualizer"]
+        self.assertEqual(len(vis), 6)
+        for v in vis:
+            self.assertEqual((v.get("Solidity") or "").strip(), "1")
+            self.assertEqual((v.get("solid_to_enemies") or "").strip(), "1")
+        trigs = [e for e in self.ents if (e.get("classname") or "").lower() == "trigger_multiple"]
+        self.assertEqual(len(trigs), 6)
+        for tr in trigs:
+            tbb = am.entity_bbox(tr)
+            self.assertGreaterEqual(max(tbb[1][0] - tbb[0][0], tbb[1][1] - tbb[0][1]), 208.0)
+
+        # 2 animated resupply lockers per spawn (4 total), associatedmodel wired, >=96u from all 32 spawns
+        regens = [e for e in self.ents if (e.get("classname") or "").lower() == "func_regenerate"]
+        self.assertEqual(len(regens), 4)
+        lockers = [
+            e for e in self.ents
+            if (e.get("classname") or "").lower() == "prop_dynamic"
+            and "resupply_locker" in (e.get("model") or "").lower()
+        ]
+        self.assertEqual(len(lockers), 4)
+        locker_names = {(l.get("targetname") or "").lower() for l in lockers}
+        for r in regens:
+            self.assertIn((r.get("associatedmodel") or "").lower(), locker_names)
+        spawns = [am.parse_vec3(e.get("origin")) for e in self.ents if (e.get("classname") or "").lower() == "info_player_teamspawn"]
+        for l in lockers:
+            lo = am.parse_vec3(l.get("origin"))
+            for so in spawns:
+                self.assertGreaterEqual(math.hypot(lo[0] - so[0], lo[1] - so[1]), 96.0)
+
+    def test_v24_zero_floating_zero_overlaps_zero_penetration_packed_vscript_and_audit_gates(self) -> None:
+        import struct
+        import build_v5 as b5
+
+        non_gp_crit = [
+            f for f in self.qa_res["findings"]
+            if f.severity == "CRITICAL" and not f.category.startswith("Gameplay:")
+        ]
+        self.assertEqual(len(non_gp_crit), 0, f"Unexpected v24 structural CRITICALs: {non_gp_crit}")
+        self.assertEqual(self.qa_res["areaportal_count"], 0)
+        self.assertAlmostEqual(self.gp["spawn_max_err"], 0.0, places=3)
+        for la in [e for e in self.ents if (e.get("classname") or "").lower() == "logic_auto"]:
+            self.assertEqual((la.get("spawnflags") or "0").strip(), "0")
+
+        if self.v24_bsp.exists():
+            self.assertIn(b"v22_adaptive_scale.nut", self.v24_bsp.read_bytes(), "v22_adaptive_scale.nut not packed in koth_playtest_v24.bsp")
+
+        rep_path = REPO_ROOT / "reports" / "human_playability_audit_v24.md"
+        if rep_path.exists():
+            rep_txt = rep_path.read_text(encoding="utf-8")
+            self.assertIn("| Narrow Choke Corridors (`<128u` wide) | 0 clusters (0 tiles) | PASS |", rep_txt)
+            self.assertIn("| Sniper Long Sightlines onto CP (`>=1600u`) | 0 | PASS |", rep_txt)
+            self.assertIn("| Spawn-Exit Sniper Exposure (`>=1400u`) | 0 | PASS |", rep_txt)
+            self.assertIn("| Elevated Buildable Sentry Perches Overlooking CP (`<=1100u`) | 0 clusters (0 tiles) | PASS |", rep_txt)
+
+        tool_prefixes = (
+            "TOOLS/TOOLSSKYBOX", "TOOLS/TOOLSPLAYERCLIP", "TOOLS/TOOLSCLIP",
+            "TOOLS/TOOLSTRIGGER", "TOOLS/TOOLSNODRAW", "TOOLS/TOOLSBLOCKBULLETS",
+        )
+        static_solids = []
+        for s in self.world.get_children("solid"):
+            si = am.analyze_solid(s)
+            if si and not all(any(m.upper().startswith(p) for p in tool_prefixes) or "WATER" in m.upper() for m in si.materials):
+                static_solids.append(("world", int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn in ("func_detail", "func_brush", "func_illusionary"):
+                for s in e.get_children("solid"):
+                    si = am.analyze_solid(s)
+                    if si and not all(any(m.upper().startswith(p) for p in tool_prefixes) or "WATER" in m.upper() for m in si.materials):
+                        static_solids.append((cn, int(s.get("id") or "0"), (*si.bbox_min, *si.bbox_max)))
+
+        # Single connected static-solid component (0 floating solids)
+        def _face_contact(a, b, eps: float = 1.0) -> bool:
+            ox = min(a[3], b[3]) - max(a[0], b[0])
+            oy = min(a[4], b[4]) - max(a[1], b[1])
+            oz = min(a[5], b[5]) - max(a[2], b[2])
+            if ox < -eps or oy < -eps or oz < -eps:
+                return False
+            return sum(1 for o in (ox, oy, oz) if o > 0.5) >= 2
+
+        n = len(static_solids)
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            ai = static_solids[i][2]
+            for j in range(i + 1, n):
+                if _face_contact(ai, static_solids[j][2]):
+                    ri, rj = _find(i), _find(j)
+                    if ri != rj:
+                        parent[ri] = rj
+        self.assertEqual(len({_find(i) for i in range(n)}), 1, "Static solids in v24 have disconnected floating components")
+
+        # Zero floating pickups & props
+        for e in self.ents:
+            cn = (e.get("classname") or "").lower()
+            if cn.startswith("item_"):
+                org = am.parse_vec3(e.get("origin"))
+                floors = [bb[5] for _, _, bb in static_solids if bb[0] - 8.0 <= org[0] <= bb[3] + 8.0 and bb[1] - 8.0 <= org[1] <= bb[4] + 8.0 and bb[5] <= org[2] + 2.0]
+                self.assertTrue(floors and (org[2] - max(floors)) <= 24.0, f"Floating pickup {e.get('id')} at {org}")
+            elif cn in ("prop_static", "prop_dynamic"):
+                org = am.parse_vec3(e.get("origin"))
+                mdl = (e.get("model") or "").lower()
+                if "cap_point_base" in mdl:
+                    continue
+                if "light_fluorescent_basement" in mdl:
+                    ceils = [bb[2] for _, _, bb in static_solids if bb[0] - 16.0 <= org[0] <= bb[3] + 16.0 and bb[1] - 16.0 <= org[1] <= bb[4] + 16.0 and bb[2] >= org[2] - 2.0]
+                    self.assertTrue(ceils and (min(ceils) - org[2]) <= 4.0, f"Floating ceiling fixture {e.get('id')}")
+                    continue
+                exp_z = org[2] - 64.0 if "door_slide_large" in mdl else org[2]
+                floors = [bb[5] for _, _, bb in static_solids if bb[0] - 16.0 <= org[0] <= bb[3] + 16.0 and bb[1] - 16.0 <= org[1] <= bb[4] + 16.0 and bb[5] <= exp_z + 2.0]
+                self.assertTrue(floors and (exp_z - max(floors)) <= 4.0, f"Floating prop {e.get('id')} ({mdl}) at {org}")
+
+        # Zero overlaps between new v24 brushes and v23 solids + zero wall penetration for new v24 props
+        v23_path = REPO_ROOT / "src" / "koth_playtest_v23.vmf"
+        vpk_dir = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\tf2_misc_dir.vpk")
+        if v23_path.exists():
+            v23_max_id = b5.max_id_in_tree(am.parse_vmf(v23_path))
+            old_s = [x for x in static_solids if x[1] <= v23_max_id]
+            new_s = [x for x in static_solids if x[1] > v23_max_id]
+            overlaps = [
+                (nid, oid) for _, nid, nb in new_s for _, oid, ob in old_s
+                if min(nb[3], ob[3]) - max(nb[0], ob[0]) > 1.0
+                and min(nb[4], ob[4]) - max(nb[1], ob[1]) > 1.0
+                and min(nb[5], ob[5]) - max(nb[2], ob[2]) > 1.0
+            ]
+            self.assertEqual(overlaps, [], f"New v24 brushes overlap v23 solids: {overlaps}")
+
+            if vpk_dir.exists():
+                data = vpk_dir.read_bytes()
+                pos = 28
+                vpk_idx = {}
+
+                def _rc(buf: bytes, p: int):
+                    end = buf.index(0, p)
+                    return buf[p:end].decode("ascii", errors="replace"), end + 1
+
+                while pos < len(data):
+                    ext, pos = _rc(data, pos)
+                    if not ext:
+                        break
+                    while True:
+                        path, pos = _rc(data, pos)
+                        if not path:
+                            break
+                        while True:
+                            fn, pos = _rc(data, pos)
+                            if not fn:
+                                break
+                            _, pl, ai, eo, el, _ = struct.unpack_from("<IHHIHH", data, pos)
+                            pos += 18 + pl
+                            if ext == "mdl":
+                                vpk_idx[f"{path}/{fn}.{ext}".lower()] = (ai, eo)
+
+                def _hull(m: str):
+                    ai, eo = vpk_idx[m.replace("\\", "/").lower()]
+                    with (vpk_dir.parent / f"tf2_misc_{ai:03d}.vpk").open("rb") as f:
+                        f.seek(eo)
+                        hdr = f.read(160)
+                    return struct.unpack_from("<3f", hdr, 104), struct.unpack_from("<3f", hdr, 116)
+
+                def _rb(orig, ang, hmin, hmax):
+                    p, y, r = [math.radians(a) for a in ang]
+                    cp, sp, cy, sy, cr, sr = math.cos(p), math.sin(p), math.cos(y), math.sin(y), math.cos(r), math.sin(r)
+                    xs, ys, zs = [], [], []
+                    for vx in (hmin[0], hmax[0]):
+                        for vy in (hmin[1], hmax[1]):
+                            for vz in (hmin[2], hmax[2]):
+                                y1, z1 = vy * cr - vz * sr, vy * sr + vz * cr
+                                x2, z2 = vx * cp + z1 * sp, -vx * sp + z1 * cp
+                                xs.append(x2 * cy - y1 * sy + orig[0])
+                                ys.append(x2 * sy + y1 * cy + orig[1])
+                                zs.append(z2 + orig[2])
+                    return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+
+                for e in self.ents:
+                    eid = int(e.get("id") or 0)
+                    cn = (e.get("classname") or "").lower()
+                    if eid <= v23_max_id or not cn.startswith("prop_"):
+                        continue
+                    mdl = e.get("model") or ""
+                    if "door_slide_large" in mdl.lower():
+                        # Check open shutter travel clears all new trim
+                        if "door_slide_large_door" in mdl.lower():
+                            orig = am.parse_vec3(e.get("origin"))
+                            ang = am.parse_vec3(e.get("angles")) or (0.0, 0.0, 0.0)
+                            hmin, hmax = _hull(mdl)
+                            for dz in (0.0, 128.0):
+                                bb = _rb((orig[0], orig[1], orig[2] + dz), ang, hmin, hmax)
+                                for scn, nid, nb in new_s:
+                                    if scn != "func_detail":
+                                        continue
+                                    if min(bb[3], nb[3]) - max(bb[0], nb[0]) > 1.0 and min(bb[4], nb[4]) - max(bb[1], nb[1]) > 1.0 and min(bb[5], nb[5]) - max(bb[2], nb[2]) > 1.0:
+                                        self.fail(f"v24 shutter {eid} (dz={dz}) clips new trim {nid}")
+                        continue
+                    orig = am.parse_vec3(e.get("origin"))
+                    ang = am.parse_vec3(e.get("angles")) or (0.0, 0.0, 0.0)
+                    bb = _rb(orig, ang, *_hull(mdl))
+                    for scn, sid, sb in static_solids:
+                        if min(bb[3], sb[3]) - max(bb[0], sb[0]) > 2.0 and min(bb[4], sb[4]) - max(bb[1], sb[1]) > 2.0 and min(bb[5], sb[5]) - max(bb[2], sb[2]) > 2.0:
+                            self.fail(f"New v24 prop {eid} ({mdl}) penetrates {scn}:{sid}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,199 @@
+# Human Playability, Traverse & Class-Abuse Audit: `koth_playtest_v20.vmf`
+
+- **Source VMF:** `src\koth_playtest_v20.vmf`
+- **Walkable Grid Sampled (`96u` spacing):** `3401` standing Heavy-hull nodes across all vertical layers
+- **Solids Analyzed:** `495` world + `792` detail + `74` clip + `9` skybox
+
+## Executive Summary Scorecard
+
+| Audit Dimension | Finding Count | Status | Notes |
+|---|---:|---|---|
+| Unintended Invisible Clip Walls (`>=112u` vertical) | 0 | PASS | Non-sloped `playerclip` blockers |
+| Tall Interior Blocker Walls (`>192u` in Mid/Flanks) | 15 | REVIEW | Solid walls blocking jump-over |
+| Unclipped Micro-Snag Lips (`20u-48u` in Mid/Flanks) | 0 | PASS | Abrupt steps without `playerclip` bevel |
+| Tight Squeeze Gaps (`16u-52u` between solids) | 40 | FIX | Player-wedging / nav-trap gaps |
+| Narrow Choke Corridors (`<128u` wide) | 35 clusters (43 tiles) | FIX | Single-file body-block / Demo sticky chokes |
+| Low Headroom Spots (`<112u` clearance) | 4 clusters | FIX | Tight overhead ceiling / jump bonk |
+| Low Outdoor Airspace (`<640u` sky headroom) | 17 clusters | REVIEW | Rocket/Sticky jump bonk zones |
+| Unreachable / Isolated Walkable Surfaces | 194 clusters (1443 tiles) | REVIEW | Require rocket/sticky jump or isolated ledge |
+| Sniper Long Sightlines onto CP (`>=1600u`) | 0 | PASS | Unobstructed eye-level LOS to CP |
+| Cross-Map Sniper Lanes (`>=2000u`) | 499 | FIX | Unobstructed yard-to-yard sightlines |
+| Spawn-Exit Sniper Exposure (`>=1400u`) | 25 | FIX | Long-range LOS directly to spawn doors |
+| Elevated Buildable Sentry Perches Overlooking CP (`<=1100u`) | 0 clusters (0 tiles) | PASS | Missing `func_nobuild` on high CP-facing ledges |
+| Unprotected Moving Brushes (Missing `func_nobuild`) | 0 | PASS | Prevents building on pendulums/elevators |
+| High-Drop Fall Hazards (`>260u` drop near mid) | 1313 edges | REVIEW | Pyro airblast / fall-damage cliffs |
+
+## 1. Walls, Jumpability & Invisible Walls
+
+**Interior Wall Height Distribution:**
+- `medium_wall (117-256u)`: `357` brushes
+- `tall_structure (>256u)`: `184` brushes
+- `scout_or_explosive (65-116u)`: `109` brushes
+- `all_class_jumpable (<=64u)`: `93` brushes
+
+### Tall Solid Walls in Mid/Flanks (`>192u` high)
+- Solid `10493` in **Underpass/Vault** at `(-760, -592, 400)`, size `(16, 608, 704)`, Z `(48, 752)` (`TOOLS/TOOLSNODRAW`)
+- Solid `10497` in **Underpass/Vault** at `(-640, -904, 472)`, size `(256, 16, 560)`, Z `(192, 752)` (`TOOLS/TOOLSNODRAW`)
+- Solid `10996` in **Underpass/Vault** at `(640, 904, 472)`, size `(256, 16, 560)`, Z `(192, 752)` (`TOOLS/TOOLSNODRAW`)
+- Solid `10997` in **Underpass/Vault** at `(760, 600, 400)`, size `(16, 624, 704)`, Z `(48, 752)` (`TOOLS/TOOLSNODRAW`)
+- Solid `12435` in **RED Flank Approach** at `(-1160, -1040, 568)`, size `(16, 256, 368)`, Z `(384, 752)` (`WOOD/WOOD_FLOOR002`)
+- Solid `12891` in **RED Mid Approach** at `(-1192, -184, 440)`, size `(528, 16, 240)`, Z `(320, 560)` (`WOOD/WOOD_FLOOR002`)
+- Solid `12911` in **RED Mid Approach** at `(-1336, 200, 432)`, size `(16, 784, 224)`, Z `(320, 544)` (`WOOD/WOOD_FLOOR002`)
+- Solid `14072` in **BLU Flank Approach** at `(1160, 1040, 568)`, size `(16, 256, 368)`, Z `(384, 752)` (`CONCRETE/CONCRETEFLOOR002B`)
+- Solid `14357` in **BLU Mid Approach** at `(1352, -56, 432)`, size `(16, 496, 224)`, Z `(320, 544)` (`TOOLS/TOOLSNODRAW`)
+- Solid `14358` in **BLU Mid Approach** at `(1352, -456, 432)`, size `(16, 304, 224)`, Z `(320, 544)` (`TOOLS/TOOLSNODRAW`)
+- Solid `14359` in **BLU Flank Approach** at `(1072, -968, 432)`, size `(384, 16, 224)`, Z `(320, 544)` (`TOOLS/TOOLSNODRAW`)
+- Solid `14362` in **BLU Flank Approach** at `(888, -1232, 432)`, size `(16, 544, 224)`, Z `(320, 544)` (`TOOLS/TOOLSNODRAW`)
+- Solid `17485` in **BLU Mid Approach** at `(1208, 184, 432)`, size `(528, 16, 224)`, Z `(320, 544)` (`CONCRETE/CONCRETEFLOOR002B`)
+- Solid `22277` in **RED Mid Approach** at `(-936, 208, 432)`, size `(16, 352, 224)`, Z `(320, 544)` (`TOOLS/TOOLSNODRAW`)
+- Solid `22284` in **BLU Mid Approach** at `(936, -208, 432)`, size `(16, 352, 224)`, Z `(320, 544)` (`CONCRETE/CONCRETEFLOOR002B`)
+
+## 2. Corridors, Squeeze Gaps & Choke Points
+
+### Tight Squeeze Gaps (`16u–52u` between solids — wedging / bot-stuck risk)
+- **Underpass/Vault** at `(752, 168, 48)`: `48.0u` Y-gap between solids `9` & `721`
+- **Underpass/Vault** at `(960, 168, 0)`: `48.0u` Y-gap between solids `9` & `11221`
+- **Underpass/Vault** at `(-1160, -1032, 0)`: `16.0u` X-gap between solids `16` & `928`
+- **Underpass/Vault** at `(1160, 1032, 0)`: `16.0u` X-gap between solids `23` & `14050`
+- **Underpass/Vault** at `(376, -552, 48)`: `48.0u` X-gap between solids `65` & `26770`
+- **Underpass/Vault** at `(-752, -168, 0)`: `48.0u` Y-gap between solids `182` & `693`
+- **Underpass/Vault** at `(-376, 552, 48)`: `48.0u` X-gap between solids `196` & `26763`
+- **Underpass/Vault** at `(1472, 160, 0)`: `32.0u` Y-gap between solids `455` & `14050`
+- **Underpass/Vault** at `(-1160, -816, 0)`: `16.0u` X-gap between solids `546` & `928`
+- **Underpass/Vault** at `(-1160, -304, 0)`: `16.0u` X-gap between solids `693` & `928`
+- **RED Mid Approach** at `(-1160, -296, 256)`: `16.0u` X-gap between solids `693` & `12438`
+- **Underpass/Vault** at `(-344, -392, 48)`: `16.0u` X-gap between solids `693` & `20593`
+- **Underpass/Vault** at `(-960, -424, 192)`: `16.0u` Y-gap between solids `693` & `26791`
+- **Underpass/Vault** at `(1160, 304, 48)`: `16.0u` X-gap between solids `721` & `14050`
+- **BLU Mid Approach** at `(1160, 296, 256)`: `16.0u` X-gap between solids `721` & `14051`
+- **Underpass/Vault** at `(344, 392, 48)`: `16.0u` X-gap between solids `721` & `20587`
+- **Underpass/Vault** at `(960, 424, 192)`: `16.0u` Y-gap between solids `721` & `26798`
+- **Underpass/Vault** at `(-1160, -576, 0)`: `16.0u` X-gap between solids `928` & `18289`
+- **Underpass/Vault** at `(-344, -592, 192)`: `16.0u` X-gap between solids `10472` & `20593`
+- **Underpass/Vault** at `(-344, -504, 48)`: `16.0u` X-gap between solids `10482` & `20593`
+- **Underpass/Vault** at `(-624, -936, 192)`: `48.0u` Y-gap between solids `10497` & `20268`
+- **South Flank** at `(-432, -936, 352)`: `48.0u` Y-gap between solids `10498` & `20268`
+- **Underpass/Vault** at `(344, 504, 48)`: `16.0u` X-gap between solids `10990` & `20587`
+- **Underpass/Vault** at `(344, 592, 192)`: `16.0u` X-gap between solids `10991` & `20587`
+- **North Flank** at `(432, 936, 352)`: `48.0u` Y-gap between solids `10993` & `20280`
+
+### Narrow Single-File Choke Corridors (`<128u` wide)
+- **Underpass/Vault** near `(0, -1440, 48)` (3 tiles): min width ~`88u` (travel axis perpendicular to `Y`)
+- **Underpass/Vault** near `(0, 1440, 48)` (3 tiles): min width ~`88u` (travel axis perpendicular to `Y`)
+- **RED Courtyard** near `(-1776, 528, 320)` (2 tiles): min width ~`120u` (travel axis perpendicular to `X`)
+- **South Exterior Pipe** near `(-1008, -1824, 320)` (2 tiles): min width ~`104u` (travel axis perpendicular to `Y`)
+- **BLU Mid Approach** near `(912, 336, 320)` (2 tiles): min width ~`120u` (travel axis perpendicular to `X`)
+- **North Exterior Pipe** near `(1008, 1824, 320)` (2 tiles): min width ~`104u` (travel axis perpendicular to `Y`)
+- **RED Courtyard** near `(-2784, 192, 812)` (1 tiles): min width ~`40u` (travel axis perpendicular to `Y`)
+- **RED Courtyard** near `(-2688, 480, 320)` (1 tiles): min width ~`88u` (travel axis perpendicular to `X`)
+- **RED Courtyard** near `(-2400, -576, 320)` (1 tiles): min width ~`72u` (travel axis perpendicular to `X`)
+- **RED Courtyard** near `(-2304, 864, 320)` (1 tiles): min width ~`104u` (travel axis perpendicular to `X`)
+- **RED Courtyard** near `(-1824, 768, 320)` (1 tiles): min width ~`120u` (travel axis perpendicular to `X`)
+- **RED Flank Approach** near `(-1248, 1440, 300)` (1 tiles): min width ~`120u` (travel axis perpendicular to `Y`)
+- **Underpass/Vault** near `(-1152, 1344, 0)` (1 tiles): min width ~`88u` (travel axis perpendicular to `Y`)
+- **North Exterior Pipe** near `(-1056, 1824, 320)` (1 tiles): min width ~`104u` (travel axis perpendicular to `Y`)
+- **Underpass/Vault** near `(-960, 1248, 100)` (1 tiles): min width ~`120u` (travel axis perpendicular to `X`)
+
+### Low Headroom Spots (`<112u` vertical clearance)
+- **RED Courtyard** near `(-2448, -96, 384)` (2 tiles): clearance `~96u`
+- **Mid CP Arena** near `(-288, 528, 480)` (2 tiles): clearance `~96u`
+- **Mid CP Arena** near `(288, -528, 480)` (2 tiles): clearance `~96u`
+- **BLU Courtyard** near `(2448, 96, 384)` (2 tiles): clearance `~96u`
+
+## 3. Fight Arenas, Traverse Connectivity & Airspace
+
+| Arena / Zone | Walkable Tiles (`96u×96u`) | Approx Open Area (`hu²`) |
+|---|---:|---:|
+| BLU Courtyard | 727 | 6,700,032 |
+| RED Courtyard | 709 | 6,534,144 |
+| Underpass/Vault | 542 | 4,995,072 |
+| BLU Mid Approach | 201 | 1,852,416 |
+| RED Mid Approach | 179 | 1,649,664 |
+| South Exterior Pipe | 168 | 1,548,288 |
+| North Exterior Pipe | 164 | 1,511,424 |
+| Mid CP Arena | 154 | 1,419,264 |
+| Mid Upper/Catwalk | 130 | 1,198,080 |
+| South Flank | 114 | 1,050,624 |
+| North Flank | 114 | 1,050,624 |
+| BLU Flank Approach | 73 | 672,768 |
+| RED Flank Approach | 63 | 580,608 |
+| RED Spawn/Rear | 32 | 294,912 |
+| BLU Spawn/Rear | 31 | 285,696 |
+
+### Low Outdoor Airspace (`<640u` ceiling clearance)
+- **BLU Courtyard** near `(1685, -267, 320)` (9 tiles): ceiling clearance `~224u`
+- **RED Courtyard** near `(-1716, 252, 320)` (8 tiles): ceiling clearance `~224u`
+- **RED Courtyard** near `(-2496, 480, 864)` (4 tiles): ceiling clearance `~112u`
+- **RED Courtyard** near `(-2112, 480, 864)` (3 tiles): ceiling clearance `~112u`
+- **RED Courtyard** near `(-2784, 240, 842)` (2 tiles): ceiling clearance `~180u`
+- **BLU Courtyard** near `(2784, -240, 842)` (2 tiles): ceiling clearance `~120u`
+- **RED Courtyard** near `(-2208, -864, 464)` (1 tiles): ceiling clearance `~272u`
+- **RED Courtyard** near `(-2208, -384, 320)` (1 tiles): ceiling clearance `~192u`
+- **RED Courtyard** near `(-2208, 864, 560)` (1 tiles): ceiling clearance `~416u`
+- **RED Flank Approach** near `(-1440, -864, 544)` (1 tiles): ceiling clearance `~192u`
+- **RED Mid Approach** near `(-1440, 384, 320)` (1 tiles): ceiling clearance `~224u`
+- **South Flank** near `(-672, -864, 448)` (1 tiles): ceiling clearance `~304u`
+
+### Elevated / Isolated Surfaces (Not reachable by `<=64u` ground-jump chain from Mid CP)
+*(Expected for rocket/sticky-jump perches or high roofs; verify each is either intentionally explosive-jumpable or has a ramp/parkour step-up.)*
+- **BLU Courtyard** near `(3072, -252, 320)` (16 tiles)
+- **RED Courtyard** near `(-3226, -134, 800)` (15 tiles)
+- **RED Courtyard** near `(-3226, 250, 800)` (15 tiles)
+- **RED Courtyard** near `(-3226, 1018, 320)` (15 tiles)
+- **RED Courtyard** near `(-2554, 730, 560)` (15 tiles)
+- **RED Courtyard** near `(-2554, 1114, 560)` (15 tiles)
+- **RED Courtyard** near `(-1907, -922, 752)` (15 tiles)
+- **Mid Upper/Catwalk** near `(518, 442, 766)` (15 tiles)
+- **BLU Mid Approach** near `(1190, -422, 752)` (15 tiles)
+- **BLU Courtyard** near `(2150, -710, 560)` (15 tiles)
+- **BLU Courtyard** near `(2438, -1286, 560)` (15 tiles)
+- **RED Flank Approach** near `(-1529, -926, 752)` (14 tiles)
+- **South Flank** near `(-631, -699, 763)` (14 tiles)
+- **BLU Mid Approach** near `(1289, 350, 752)` (14 tiles)
+- **BLU Courtyard** near `(1632, 624, 752)` (14 tiles)
+
+## 4. Class-Abuse & Counterplay Audit
+
+### 4A. Sniper Sightlines (`>=1600u` onto CP / `>=2000u` Cross-Map / Spawn Doors)
+- **PASS:** `0` unobstructed sightlines `>=1600u` directly onto Mid CP.
+
+**Longest Cross-Map Unobstructed Sightlines (`>=2000u`):**
+- `5025u`: **RED Courtyard** `(-2688, -192, 656)` <-> **BLU Courtyard** `(2304, 384, 320)`
+- `5025u`: **RED Courtyard** `(-2304, -384, 320)` <-> **BLU Courtyard** `(2688, 192, 656)`
+- `4672u`: **RED Courtyard** `(-2688, 768, 560)` <-> **BLU Courtyard** `(1920, 0, 560)`
+- `4050u`: **RED Courtyard** `(-2688, 576, 560)` <-> **BLU Mid Approach** `(1344, 192, 560)`
+- `4050u`: **RED Mid Approach** `(-1344, -192, 576)` <-> **BLU Courtyard** `(2688, -576, 560)`
+- `3883u`: **RED Courtyard** `(-2688, 768, 560)` <-> **BLU Mid Approach** `(1152, 192, 752)`
+- `3859u`: **RED Courtyard** `(-2688, 576, 560)` <-> **BLU Flank Approach** `(1152, 960, 752)`
+- `3859u`: **RED Flank Approach** `(-1152, -960, 752)` <-> **BLU Courtyard** `(2688, -576, 560)`
+- `3845u`: **RED Courtyard** `(-2688, 576, 560)` <-> **BLU Mid Approach** `(1152, 384, 752)`
+- `3728u`: **RED Mid Approach** `(-1344, -192, 576)` <-> **BLU Courtyard** `(2304, 576, 320)`
+- `3693u`: **RED Courtyard** `(-2688, 768, 560)` <-> **BLU Mid Approach** `(960, 192, 752)`
+- `3668u`: **RED Courtyard** `(-2496, 576, 560)` <-> **BLU Mid Approach** `(1152, 192, 544)`
+
+**Spawn-Exit Sniper Exposure (`>=1400u`):**
+- Door `blue_door1` visible from `2187u` away at **BLU Courtyard** `(2880, -192, 812)`
+- Door `red_door1` visible from `2168u` away at **RED Courtyard** `(-2880, 192, 812)`
+
+### 4B. Engineer / Sentry Perch Abuse (`Z>=480u`, `<=1100u` from CP, Missing `func_nobuild`)
+- **PASS:** No unguarded high-ground Sentry perches overlooking CP.
+- **PASS:** All moving brushes are protected by `func_nobuild`.
+
+### 4C. Sustain / Pickup Balance & High-Perch Ammo
+- **PASS:** No medium/full health or ammo packs sitting right on the CP.
+
+**High-Ground Ammo Packs (`Z>=544u` near Mid — potential Sentry/Spy fuel):**
+- `item_ammopack_small` at `(-704, -240, 608)` (`744u` from CP)
+- `item_ammopack_small` at `(704, 240, 608)` (`744u` from CP)
+
+### 4D. Pyro / Fall-Damage Hazards Near Mid
+- **South Flank** near `(-588, -684, 766)` (71 high-drop edges `>260u` down)
+- **North Flank** near `(508, 760, 768)` (61 high-drop edges `>260u` down)
+- **Mid Upper/Catwalk** near `(476, 484, 767)` (54 high-drop edges `>260u` down)
+- **South Flank** near `(-2, -608, 320)` (39 high-drop edges `>260u` down)
+- **Mid Upper/Catwalk** near `(-616, -390, 762)` (34 high-drop edges `>260u` down)
+- **Mid Upper/Catwalk** near `(-204, 363, 586)` (32 high-drop edges `>260u` down)
+- **Mid CP Arena** near `(-6, 573, 320)` (32 high-drop edges `>260u` down)
+- **Mid Upper/Catwalk** near `(126, 363, 588)` (32 high-drop edges `>260u` down)
+- **Mid CP Arena** near `(-50, -282, 320)` (31 high-drop edges `>260u` down)
+- **RED Mid Approach** near `(-1117, 336, 752)` (30 high-drop edges `>260u` down)

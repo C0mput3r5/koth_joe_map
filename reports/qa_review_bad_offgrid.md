@@ -1,7 +1,7 @@
 # Automated QA & Review Report: `bad_offgrid.vmf`
 
 - **Overall QA Gate:** **`FAIL`** (`3` Critical, `1` Warnings)
-- **VMF:** `C:/Users/HOME/AppData/Local/Temp/tmppw0w_tr5/bad_offgrid.vmf` (`387` world solids, `279` `func_detail` solids, `444` entities)
+- **VMF:** `C:/Users/HOME/AppData/Local/Temp/tmpc1upyduq/bad_offgrid.vmf` (`387` world solids, `279` `func_detail` solids, `444` entities)
 - **Entity I/O Connections Verified:** `51` (broken targets: `0`)
 - **Outer Hull Bounds:** `X=[-5856, 5647]`, `Y=[-2560, 2576]`, `Z=[-32, 1632]` (leaked entities: `0`)
 

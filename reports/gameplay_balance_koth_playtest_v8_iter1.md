@@ -1,6 +1,6 @@
 # Competitive & Gameplay Balance Audit: `koth_playtest_v8_iter1.vmf`
 
-- **VMF Source:** `C:/Users/HOME/AppData/Local/Temp/tmppdt7eu3b/koth_playtest_v8_iter1.vmf` (read-only audit)
+- **VMF Source:** `C:/Users/HOME/AppData/Local/Temp/tmp43kw49mn/koth_playtest_v8_iter1.vmf` (read-only audit)
 - **PRT Source:** *(Not yet compiled — run VBSP/VVIS in Hammer to generate `.prt`)*
 - **Control Point Reference:** `cp_koth` at `(0, 0, 321)` (CP floor `Z=320`, Lower Mid `Z=48`, Skybox `Z=1600`)
 - **World Bounds:** `X=[-5856, 5647]`, `Y=[-2560, 2576]`, `Z=[-32, 1632]`
