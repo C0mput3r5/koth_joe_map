@@ -1,0 +1,79 @@
+{
+  "version": "v8",
+  "archived_utc": "2026-12-14T15:50:57.259169+00:00",
+  "file_count": 12,
+  "files": [
+    {
+      "filename": "koth_playtest_v8.vmf",
+      "source": "src/koth_playtest_v8.vmf",
+      "size_bytes": 1748413,
+      "sha256": "995a4a9a566442b6466d9ce0c2803f204d65edaed3b6246502e86523a409d3e1"
+    },
+    {
+      "filename": "koth_playtest_v8.bsp",
+      "source": "build/koth_playtest_v8.bsp",
+      "size_bytes": 19760040,
+      "sha256": "7b21d64b8a62d937c5fc9e5f3abc96c27289b726c94260dca8d2a515e5750b5f"
+    },
+    {
+      "filename": "koth_playtest_v8.prt",
+      "source": "build/koth_playtest_v8.prt",
+      "size_bytes": 157239,
+      "sha256": "f5ccbf662a987834939ddc651a16afd527d599a6e9c7d418911f80dd4e6533eb"
+    },
+    {
+      "filename": "koth_playtest_v8.nav",
+      "source": "build/koth_playtest_v8.nav",
+      "size_bytes": 1051941,
+      "sha256": "0d5db2bb0ed12db0e0439434b1a85d67be44178da90181d8222fa74c16ea5765"
+    },
+    {
+      "filename": "koth_playtest_v8_compile.log",
+      "source": "build/koth_playtest_v8_compile.log",
+      "size_bytes": 16681,
+      "sha256": "1996ec67e1bfb741773973d984fb1c0cd24467b252e59e77d098b452b346d070"
+    },
+    {
+      "filename": "koth_playtest_v8.log",
+      "source": "build/koth_playtest_v8.log",
+      "size_bytes": 13507,
+      "sha256": "7280df9625af1b3d68b9ce4ea1563f574dcf79e1add51c2afd36538f68a391a0"
+    },
+    {
+      "filename": "qa_review_koth_playtest_v8.md",
+      "source": "reports/qa_review_koth_playtest_v8.md",
+      "size_bytes": 3678,
+      "sha256": "5907d2be311b2d6086107627db2b9b1189aa45ed04c5dc6c56bc158963dfa66b"
+    },
+    {
+      "filename": "gameplay_balance_koth_playtest_v8.md",
+      "source": "reports/gameplay_balance_koth_playtest_v8.md",
+      "size_bytes": 22912,
+      "sha256": "0e2b3796538f308e1f6963f3859ced5d1c29bec6be338fe59439fd3e1e4e153c"
+    },
+    {
+      "filename": "bot_telemetry_koth_playtest_v8.md",
+      "source": "reports/bot_telemetry_koth_playtest_v8.md",
+      "size_bytes": 4237,
+      "sha256": "5f15c7bc08a7b3d86547126ee4d71d53788ee820f7567c41d51e2f4e47cb6e28"
+    },
+    {
+      "filename": "bot_telemetry_v8.md",
+      "source": "reports/bot_telemetry_v8.md",
+      "size_bytes": 2546,
+      "sha256": "664a09890ce13def13f14257b8d5774542fc8060ae65ed1d5e381672cf7bd55e"
+    },
+    {
+      "filename": "v8_ramps_and_theme_audit.md",
+      "source": "reports/v8_ramps_and_theme_audit.md",
+      "size_bytes": 8853,
+      "sha256": "abc6b3bde25df2f261cb36403321daf797e2b35dd10d4c728045c3e466ec4996"
+    },
+    {
+      "filename": "v8_design_notes.md",
+      "source": "reports/v8_design_notes.md",
+      "size_bytes": 26883,
+      "sha256": "ca789814abc373c7ca43e2112814d035784085c7fcb28b5b42815491e0c55737"
+    }
+  ]
+}

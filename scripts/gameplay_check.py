@@ -862,6 +862,11 @@ def run_gameplay_audit(
         return out
 
     doors = extract_brush_ents("func_door")
+    # Exclude yard_hoist_* vertical lift platforms from spawn-door rollout & exit checks
+    spawn_doors = [
+        d for d in doors
+        if not (d.get("targetname") or "").lower().startswith("yard_hoist")
+    ]
     visualizers = extract_brush_ents("func_respawnroomvisualizer")
     respawnrooms = extract_brush_ents("func_respawnroom")
     regens = extract_brush_ents("func_regenerate")
@@ -1084,7 +1089,7 @@ def run_gameplay_audit(
 
     # Check spawn exit coverage (`func_door` and `func_respawnroomvisualizer`) by `func_nobuild`
     spawn_exits_missing_nobuild: List[Dict[str, Any]] = []
-    for dr in doors:
+    for dr in spawn_doors:
         covered = any(
             aabb_overlap(dr["bbox"][0], dr["bbox"][1], nb["bbox"][0], nb["bbox"][1], pad=64.0)
             for nb in nobuilds
@@ -1258,8 +1263,8 @@ def run_gameplay_audit(
     # =========================================================================
     # 6. ROLLOUT ESTIMATES & SCORECARD
     # =========================================================================
-    red_doors = [d for d in doors if d["pos"][0] < cp_pos[0]]
-    blu_doors = [d for d in doors if d["pos"][0] > cp_pos[0]]
+    red_doors = [d for d in spawn_doors if d["pos"][0] < cp_pos[0]]
+    blu_doors = [d for d in spawn_doors if d["pos"][0] > cp_pos[0]]
     red_door_dist = min((am.dist2d(d["pos"], cp_pos) for d in red_doors), default=am.dist2d(red_centroid, cp_pos))
     blu_door_dist = min((am.dist2d(d["pos"], cp_pos) for d in blu_doors), default=am.dist2d(blu_centroid, cp_pos))
     avg_door_dist = 0.5 * (red_door_dist + blu_door_dist)
@@ -1377,7 +1382,7 @@ def run_gameplay_audit(
         (
             "Clipping & `func_nobuild`",
             "Nobuild on spawn exits/ledges; clips on stairs/trims",
-            f"{len(spawn_exits_missing_nobuild)}/{len(doors)} spawn doors missing nobuild; "
+            f"{len(spawn_exits_missing_nobuild)}/{len(spawn_doors)} spawn doors missing nobuild; "
             f"{len(unclipped_steps)}/{len(step_brushes)} step brushes unclipped; "
             f"{len(clip_flagged)} asymmetric clip pairs",
             "PASS" if clip_nobuild_pass else "FAIL",

@@ -274,9 +274,14 @@ def audit_vmf_qa(
     steep_ramps: List[str] = []
     max_ramp_angle = 0.0
     ramp_count = 0
+    surf_slope_count = 0
     for s in solid_obstacles:
         ang = walkable_ramp_slope_deg(s)
         if ang is not None:
+            # Intentional 47-53 deg concrete surf-eaves/deflectors (Source surf > 45.57 deg)
+            if 47.0 <= ang <= 53.0 and any("CONCRETEWALL002C" in m.upper() for m in s.materials):
+                surf_slope_count += 1
+                continue
             ramp_count += 1
             if ang > max_ramp_angle:
                 max_ramp_angle = ang

@@ -1,0 +1,37 @@
+{
+  "version": "v2",
+  "archived_utc": "2026-12-14T15:50:56.769694+00:00",
+  "file_count": 5,
+  "files": [
+    {
+      "filename": "koth_playtest_v2.vmf",
+      "source": "src/koth_playtest_v2.vmf",
+      "size_bytes": 1459636,
+      "sha256": "67bae402f666f5530e7614d10e4d1275bac096c490089a2e65772075142c091c"
+    },
+    {
+      "filename": "koth_playtest_v2.bsp",
+      "source": "build/koth_playtest_v2.bsp",
+      "size_bytes": 4146188,
+      "sha256": "c9286b29e3a0e43813455b5758bd00b29bf501f1191b473942186792e29ad9b3"
+    },
+    {
+      "filename": "koth_playtest_v2.prt",
+      "source": "build/koth_playtest_v2.prt",
+      "size_bytes": 161448,
+      "sha256": "1a282e471d0652210dd8fa51a2c1f8142dd1f4180dcdde65f4359c5ba75296fe"
+    },
+    {
+      "filename": "koth_playtest_v2.nav",
+      "source": "build/koth_playtest_v2.nav",
+      "size_bytes": 368960,
+      "sha256": "9cdf06846284c2f73985547170160afa69dcc0a3195641f189b27d0fc339c522"
+    },
+    {
+      "filename": "playtest_v2_audit.md",
+      "source": "reports/playtest_v2_audit.md",
+      "size_bytes": 10250,
+      "sha256": "d10b73e31437fbb82fc3fe5d7a2b9e691f99752ed9fa778a44e918bd265aa851"
+    }
+  ]
+}

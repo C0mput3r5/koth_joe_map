@@ -1,0 +1,61 @@
+{
+  "version": "v4",
+  "archived_utc": "2026-12-14T15:50:56.908661+00:00",
+  "file_count": 9,
+  "files": [
+    {
+      "filename": "koth_playtest_v4.vmf",
+      "source": "src/koth_playtest_v4.vmf",
+      "size_bytes": 1489210,
+      "sha256": "2ddd7d342cfa0eeb4c56d02395d8e90e67696a7c4a06d9eaea2f7e535231ea69"
+    },
+    {
+      "filename": "koth_playtest_v4.bsp",
+      "source": "build/koth_playtest_v4.bsp",
+      "size_bytes": 8165232,
+      "sha256": "7b5aba3b32bd5b8ac51bb3bda2cbbb09f5e563d6ed33c1ac6d9a00f5bfca88dc"
+    },
+    {
+      "filename": "koth_playtest_v4.prt",
+      "source": "build/koth_playtest_v4.prt",
+      "size_bytes": 130374,
+      "sha256": "a8a5d00f70f6131bef05df2b441db5bd0ab9f1a94eae0c7571892bc7bd5135a5"
+    },
+    {
+      "filename": "koth_playtest_v4_compile.log",
+      "source": "build/koth_playtest_v4_compile.log",
+      "size_bytes": 14561,
+      "sha256": "85e6ebcdca35f0cda667462156f3c173376e9cdb10df26e848678895239f2e1b"
+    },
+    {
+      "filename": "koth_playtest_v4.log",
+      "source": "build/koth_playtest_v4.log",
+      "size_bytes": 34571,
+      "sha256": "6d45917b95f544149df244db4daad2685fb7127d9dd107487af845c155e542d7"
+    },
+    {
+      "filename": "qa_review_koth_playtest_v4.md",
+      "source": "reports/qa_review_koth_playtest_v4.md",
+      "size_bytes": 3611,
+      "sha256": "32bc807fecea89ab8338587eb802950fe77df415ab75ed54c5fce089955c3081"
+    },
+    {
+      "filename": "gameplay_balance_koth_playtest_v4.md",
+      "source": "reports/gameplay_balance_koth_playtest_v4.md",
+      "size_bytes": 18477,
+      "sha256": "6b445f3781f63da9c006c11999a7c77e07f86793e1654d9bd398ba2831101945"
+    },
+    {
+      "filename": "v4_ramps_and_theme_audit.md",
+      "source": "reports/v4_ramps_and_theme_audit.md",
+      "size_bytes": 6181,
+      "sha256": "d0e06119a0586bf0b75e5bc094a03dde1db475000d8d5c5ab74704aceabec76a"
+    },
+    {
+      "filename": "v4_audit_and_v5_evolution.md",
+      "source": "reports/v4_audit_and_v5_evolution.md",
+      "size_bytes": 12107,
+      "sha256": "4e680f90fe8b402329860519454e93e4dfe7091758563b82ee0479f4f119003c"
+    }
+  ]
+}

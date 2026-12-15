@@ -1,0 +1,61 @@
+{
+  "version": "v9",
+  "archived_utc": "2026-12-14T15:50:57.340583+00:00",
+  "file_count": 9,
+  "files": [
+    {
+      "filename": "koth_playtest_v9.vmf",
+      "source": "src/koth_playtest_v9.vmf",
+      "size_bytes": 1765044,
+      "sha256": "c78d1b4ebfd06895cb8bbaa0a1e51d691801bc27a332a784462c242b557f6b61"
+    },
+    {
+      "filename": "koth_playtest_v9.bsp",
+      "source": "build/koth_playtest_v9.bsp",
+      "size_bytes": 19784544,
+      "sha256": "47b45a92bfaad8af947bf0a8e2bdc15f23610c51a8516aa407c4b13ef1391cfc"
+    },
+    {
+      "filename": "koth_playtest_v9.prt",
+      "source": "build/koth_playtest_v9.prt",
+      "size_bytes": 157239,
+      "sha256": "f5ccbf662a987834939ddc651a16afd527d599a6e9c7d418911f80dd4e6533eb"
+    },
+    {
+      "filename": "koth_playtest_v9.nav",
+      "source": "build/koth_playtest_v9.nav",
+      "size_bytes": 1096421,
+      "sha256": "0f50dadcbeaf1041ac6a414248a1f2b9697403431bf840ef5546ac40b8ec5b10"
+    },
+    {
+      "filename": "koth_playtest_v9_compile.log",
+      "source": "build/koth_playtest_v9_compile.log",
+      "size_bytes": 17081,
+      "sha256": "ce399b00e69576bd37fbbf942e84200e69e02a02dc6382225042e18c20b93521"
+    },
+    {
+      "filename": "koth_playtest_v9.log",
+      "source": "build/koth_playtest_v9.log",
+      "size_bytes": 13656,
+      "sha256": "ca9107fbb049ffd122dcdc9a3c07ea9f01d6a2a9fa24038072137b4bef3dcac3"
+    },
+    {
+      "filename": "qa_review_koth_playtest_v9.md",
+      "source": "reports/qa_review_koth_playtest_v9.md",
+      "size_bytes": 3674,
+      "sha256": "40575e15c55218804f232c507e25d686f9e07bceeb2de698adae9eae190867b9"
+    },
+    {
+      "filename": "gameplay_balance_koth_playtest_v9.md",
+      "source": "reports/gameplay_balance_koth_playtest_v9.md",
+      "size_bytes": 22695,
+      "sha256": "9499c4ce153aa3c96b7075ec9eebe2c30884d3939c54c5f0258ae39a7b5a47b0"
+    },
+    {
+      "filename": "bot_telemetry_koth_playtest_v9.md",
+      "source": "reports/bot_telemetry_koth_playtest_v9.md",
+      "size_bytes": 3889,
+      "sha256": "8ebd270d287c7d7f11cbf53052b108c90cb5a0ce2f921d268b3dbb8e93355b9a"
+    }
+  ]
+}

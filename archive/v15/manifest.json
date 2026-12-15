@@ -1,0 +1,55 @@
+{
+  "version": "v15",
+  "archived_utc": "2026-12-14T23:48:32.193385+00:00",
+  "file_count": 8,
+  "files": [
+    {
+      "filename": "koth_playtest_v15.vmf",
+      "source": "src/koth_playtest_v15.vmf",
+      "size_bytes": 2709359,
+      "sha256": "42a49786c5de18df3b66a133b0ca8de09a488f0fa1ec79bc781f24f56bba5c53"
+    },
+    {
+      "filename": "koth_playtest_v15.bsp",
+      "source": "build/koth_playtest_v15.bsp",
+      "size_bytes": 26899596,
+      "sha256": "2deaa5caf77f9bbd7055435c535ccad07e597d55db65578f8dfac010e19a83b9"
+    },
+    {
+      "filename": "koth_playtest_v15.prt",
+      "source": "build/koth_playtest_v15.prt",
+      "size_bytes": 164032,
+      "sha256": "d950020dfc427a76820a0d71a0022f1a2b120c18958e21c1d4c20cfaedb1aece"
+    },
+    {
+      "filename": "koth_playtest_v15_compile.log",
+      "source": "build/koth_playtest_v15_compile.log",
+      "size_bytes": 16403,
+      "sha256": "57a7e21768c63ebe7ee44ebe8317ba19b3674103c939ce4dbb0ace006b68568f"
+    },
+    {
+      "filename": "koth_playtest_v15.log",
+      "source": "build/koth_playtest_v15.log",
+      "size_bytes": 39073,
+      "sha256": "7dbb8a9096431c3ee338b1f4a2fbc4ca79b52e8ce7fc0551f2de09145718c44c"
+    },
+    {
+      "filename": "qa_review_koth_playtest_v15.md",
+      "source": "reports/qa_review_koth_playtest_v15.md",
+      "size_bytes": 3540,
+      "sha256": "10ffa445422c7a18c3d29de0f0d66e00e9d9d1516f6468c1c26db44964632478"
+    },
+    {
+      "filename": "gameplay_balance_koth_playtest_v15.md",
+      "source": "reports/gameplay_balance_koth_playtest_v15.md",
+      "size_bytes": 22652,
+      "sha256": "30f792d635082f8bc5342a79b9e1a14b12683bc5310981e8c6d17d73c07079a0"
+    },
+    {
+      "filename": "human_playability_audit_v15.md",
+      "source": "reports/human_playability_audit_v15.md",
+      "size_bytes": 14580,
+      "sha256": "7b7ec709338a9296fb5165d5e798c5d3bc06fd45a6f5695775a7c1dce2d5b664"
+    }
+  ]
+}

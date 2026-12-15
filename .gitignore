@@ -4,6 +4,12 @@ build/*.prt
 build/*.log
 build/*.zip
 build/*.vmf
+build/*.nav
+archive/**/*.bsp
+archive/**/*.prt
+archive/**/*.log
+reports/bot_sim/
+reports/gameplay_balance_bad_offgrid.md
 
 # Hammer autosaves & leak files
 backup/
